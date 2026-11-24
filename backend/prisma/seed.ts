@@ -163,6 +163,198 @@ async function main() {
       }
     }
   }
+
+  // 5. Initial Master Data: Departments & Positions
+  const deptEng = await prisma.department.upsert({
+    where: { code: 'ENG' },
+    update: {},
+    create: {
+      name: 'Engineering',
+      code: 'ENG',
+      description: 'Software Engineering & Infrastructure',
+    },
+  });
+
+  const deptHr = await prisma.department.upsert({
+    where: { code: 'HR' },
+    update: {},
+    create: {
+      name: 'Human Resources',
+      code: 'HR',
+      description: 'People Operations and Talent',
+    },
+  });
+
+  const posEng = await prisma.position.upsert({
+    where: { code: 'FSE' },
+    update: {},
+    create: {
+      title: 'Fullstack Engineer',
+      code: 'FSE',
+      departmentId: deptEng.id,
+      salaryMin: 4500,
+      salaryMax: 7500,
+    },
+  });
+
+  await prisma.position.upsert({
+    where: { code: 'HRS' },
+    update: {},
+    create: {
+      title: 'HR Specialist',
+      code: 'HRS',
+      departmentId: deptHr.id,
+      salaryMin: 3500,
+      salaryMax: 5500,
+    },
+  });
+
+  // 6. Master Data: Leave Types
+  const ltAnnual = await prisma.leaveType.upsert({
+    where: { name: 'Annual Leave' },
+    update: {},
+    create: {
+      name: 'Annual Leave',
+      description: 'Standard paid annual vacation',
+      daysAllowed: 15,
+      isPaid: true,
+      requiresBalance: true,
+    },
+  });
+
+  await prisma.leaveType.upsert({
+    where: { name: 'Sick Leave' },
+    update: {},
+    create: {
+      name: 'Sick Leave',
+      description: 'Medical leave allowance',
+      daysAllowed: 10,
+      isPaid: true,
+      requiresBalance: true,
+    },
+  });
+
+  // 7. Master Data: Shift
+  const standardShift = await prisma.shift.upsert({
+    where: { name: 'Standard Business Shift' },
+    update: {},
+    create: {
+      name: 'Standard Business Shift',
+      startTime: '09:00',
+      endTime: '17:00',
+      breakDuration: 60,
+      workingDays: '1,2,3,4,5',
+    },
+  });
+
+  // 8. Default Employee Self-Service (ESS) Account
+  const employeeRole = roles.find((r) => r.name === 'EMPLOYEE');
+  let employeeUser = await prisma.user.findUnique({
+    where: { email: 'employee@hr.local' },
+  });
+  if (!employeeUser) {
+    employeeUser = await prisma.user.create({
+      data: {
+        email: 'employee@hr.local',
+        password: defaultPassword,
+        isActive: true,
+      },
+    });
+    console.log('Created user: employee@hr.local');
+  }
+
+  if (employeeRole) {
+    await prisma.userRole.upsert({
+      where: {
+        userId_roleId: {
+          userId: employeeUser.id,
+          roleId: employeeRole.id,
+        },
+      },
+      update: {},
+      create: {
+        userId: employeeUser.id,
+        roleId: employeeRole.id,
+      },
+    });
+  }
+
+  let defaultEmp = await prisma.employee.findUnique({
+    where: { email: 'employee@hr.local' },
+  });
+  if (!defaultEmp) {
+    const existingCode = await prisma.employee.findUnique({
+      where: { employeeId: 'EMP-ESS-001' },
+    });
+    const employeeId = existingCode ? `EMP-ESS-${Date.now().toString().slice(-4)}` : 'EMP-ESS-001';
+
+    defaultEmp = await prisma.employee.create({
+      data: {
+        employeeId,
+        firstName: 'Alice',
+        lastName: 'Smith',
+        email: 'employee@hr.local',
+        phone: '+1-555-0199',
+        departmentId: deptEng.id,
+        positionId: posEng.id,
+        userId: employeeUser.id,
+        status: 'ACTIVE',
+        onboardingStatus: 'ACTIVE',
+        hireDate: new Date('2026-01-15'),
+      },
+    });
+    console.log(`Created default employee profile (${defaultEmp.employeeId}) for employee@hr.local`);
+  } else if (!defaultEmp.userId) {
+    defaultEmp = await prisma.employee.update({
+      where: { id: defaultEmp.id },
+      data: { userId: employeeUser.id, status: 'ACTIVE' },
+    });
+  }
+
+  // Compensation
+  await prisma.employeeCompensation.upsert({
+    where: { employeeId: defaultEmp.id },
+    update: {},
+    create: {
+      employeeId: defaultEmp.id,
+      basicSalary: 5500,
+      currency: 'USD',
+      effectiveDate: new Date('2026-01-15'),
+      status: 'ACTIVE',
+    },
+  });
+
+  // Leave Balances
+  const currentYear = new Date().getFullYear();
+  await prisma.leaveBalance.upsert({
+    where: {
+      employeeId_leaveTypeId_year: {
+        employeeId: defaultEmp.id,
+        leaveTypeId: ltAnnual.id,
+        year: currentYear,
+      },
+    },
+    update: {},
+    create: {
+      employeeId: defaultEmp.id,
+      leaveTypeId: ltAnnual.id,
+      year: currentYear,
+      balance: 15,
+      used: 0,
+    },
+  });
+
+  // Shift assignment
+  await prisma.employeeShift.upsert({
+    where: { employeeId: defaultEmp.id },
+    update: { shiftId: standardShift.id },
+    create: {
+      employeeId: defaultEmp.id,
+      shiftId: standardShift.id,
+      startDate: new Date('2026-01-15'),
+    },
+  });
+  console.log('Seeded master departments, positions, leave types, and default employee account.');
 }
 
 

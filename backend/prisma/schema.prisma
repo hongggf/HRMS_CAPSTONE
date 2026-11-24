@@ -936,6 +936,7 @@ model PerformanceReview {
   comments         String?
   employeeFeedback String?
   managerFeedback  String?
+  acknowledgedAt   DateTime?
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 

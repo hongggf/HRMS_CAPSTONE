@@ -106,6 +106,17 @@ export const employeeApi = {
     return data as Employee;
   },
 
+  updateMyProfile: async (payload: {
+    phone?: string;
+    gender?: string;
+  }): Promise<Employee> => {
+    const res = await apiClient.put<
+      Employee | { success: boolean; data: Employee }
+    >('/employees/me/profile', payload);
+    const data = (res.data as any)?.data ?? res.data;
+    return data as Employee;
+  },
+
   getMyDashboard: async (): Promise<EmployeeDashboardSummary> => {
     const res = await apiClient.get<
       { success: boolean; data: EmployeeDashboardSummary } | EmployeeDashboardSummary

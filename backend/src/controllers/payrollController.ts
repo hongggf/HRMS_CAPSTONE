@@ -4,6 +4,7 @@ import { prisma } from '../config/db';
 import { createPeriodSchema, updatePayrollStatusSchema, createAdjustmentSchema } from '../validators/payrollValidator';
 import { logAudit } from '../services/auditService';
 import { notifyUser } from '../services/notificationService';
+import { getLinkedEmployeeForUser } from './employeeController';
 
 export const createPayrollPeriod = async (req: Request, res: Response) => {
   try {
@@ -442,9 +443,7 @@ export const getPayslip = async (req: Request, res: Response) => {
     const hasPayrollRead = authUser?.permissions?.includes('PAYROLL_READ');
 
     if (!hasPayrollRead) {
-      const linkedEmployee = await prisma.employee.findUnique({
-        where: { userId: authUser.id }
-      });
+      const linkedEmployee = await getLinkedEmployeeForUser(authUser);
 
       if (!linkedEmployee || linkedEmployee.id !== payroll.employeeId) {
         return res.status(403).json({ error: 'Forbidden: Insufficient permissions to access this payslip' });
@@ -471,9 +470,7 @@ export const getPayslip = async (req: Request, res: Response) => {
 export const getMyPayslips = async (req: Request, res: Response) => {
   try {
     const authUser = (req as any).user;
-    const linkedEmployee = await prisma.employee.findUnique({
-      where: { userId: authUser.id }
-    });
+    const linkedEmployee = await getLinkedEmployeeForUser(authUser);
 
     if (!linkedEmployee) {
       return res.json([]);
@@ -513,9 +510,7 @@ export const getEmployeePayslips = async (req: Request, res: Response) => {
     const hasPayrollRead = authUser?.permissions?.includes('PAYROLL_READ');
 
     if (!hasPayrollRead) {
-      const linkedEmployee = await prisma.employee.findUnique({
-        where: { userId: authUser.id }
-      });
+      const linkedEmployee = await getLinkedEmployeeForUser(authUser);
 
       if (!linkedEmployee || linkedEmployee.id !== empId) {
         return res.status(403).json({ error: 'Forbidden: Insufficient permissions to view these payslips' });

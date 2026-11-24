@@ -36,6 +36,7 @@ import {
   HistoryOutlined,
   WarningOutlined,
   SafetyCertificateOutlined,
+  SettingOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
@@ -62,6 +63,7 @@ import { AttendanceCorrectionModal } from './AttendanceCorrectionModal';
 import { CreateShiftModal } from './CreateShiftModal';
 import { AssignShiftModal } from './AssignShiftModal';
 import { CreateLeaveModal } from './CreateLeaveModal';
+import { ManageLeaveTypesModal } from './ManageLeaveTypesModal';
 import { CreateOvertimeModal } from './CreateOvertimeModal';
 import { GenerateTimesheetModal } from './GenerateTimesheetModal';
 import { AttendanceDetailDrawer, DetailItem } from './AttendanceDetailDrawer';
@@ -95,6 +97,8 @@ export const AttendancePage: React.FC = () => {
   const [createShiftOpen, setCreateShiftOpen] = useState<boolean>(false);
   const [assignShiftOpen, setAssignShiftOpen] = useState<boolean>(false);
   const [createLeaveOpen, setCreateLeaveOpen] = useState<boolean>(false);
+  const [manageLeaveTypesOpen, setManageLeaveTypesOpen] =
+    useState<boolean>(false);
   const [createOvertimeOpen, setCreateOvertimeOpen] = useState<boolean>(false);
   const [generateTimesheetOpen, setGenerateTimesheetOpen] =
     useState<boolean>(false);
@@ -601,6 +605,7 @@ export const AttendancePage: React.FC = () => {
     {
       title: 'Employee',
       key: 'employee',
+      width: 180,
       render: (_, r) => (
         <div>
           <Text strong>
@@ -618,6 +623,7 @@ export const AttendancePage: React.FC = () => {
     {
       title: 'Leave Type',
       key: 'leaveType',
+      width: 140,
       render: (_, r) => (
         <Tag color="purple">
           {r.leaveType?.name || `Type #${r.leaveTypeId}`}
@@ -627,6 +633,7 @@ export const AttendancePage: React.FC = () => {
     {
       title: 'Period (UTC)',
       key: 'period',
+      width: 220,
       render: (_, r) =>
         `${formatDateOnly(r.startDate)} — ${formatDateOnly(r.endDate)}`,
     },
@@ -635,11 +642,13 @@ export const AttendancePage: React.FC = () => {
       dataIndex: 'reason',
       key: 'reason',
       ellipsis: true,
+      width: 200,
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
+      width: 120,
       render: (status: string) => {
         let color = 'default';
         if (status === 'APPROVED') color = 'success';
@@ -651,6 +660,7 @@ export const AttendancePage: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
+      width: 260,
       render: (_, r) => {
         const isSelf = r.employee?.userId === currentUserId;
         const isProcessing = processingId === `leave-${r.id}`;
@@ -678,7 +688,7 @@ export const AttendancePage: React.FC = () => {
         }
 
         return (
-          <Space>
+          <Space wrap size={4}>
             <Button
               size="small"
               icon={<EyeOutlined />}
@@ -784,6 +794,7 @@ export const AttendancePage: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
+      width: 260,
       render: (_, r) => {
         const isSelf = r.employee?.userId === currentUserId;
         const isProcessing = processingId === `overtime-${r.id}`;
@@ -811,7 +822,7 @@ export const AttendancePage: React.FC = () => {
         }
 
         return (
-          <Space>
+          <Space wrap size={4}>
             <Button
               size="small"
               icon={<EyeOutlined />}
@@ -1349,13 +1360,21 @@ export const AttendancePage: React.FC = () => {
                 </Tag>
               ))}
             </Space>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => setCreateLeaveOpen(true)}
-            >
-              Apply Leave Request
-            </Button>
+            <Space wrap>
+              <Button
+                icon={<SettingOutlined />}
+                onClick={() => setManageLeaveTypesOpen(true)}
+              >
+                Manage Leave Types
+              </Button>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => setCreateLeaveOpen(true)}
+              >
+                Apply Leave Request
+              </Button>
+            </Space>
           </div>
 
           <Table
@@ -1365,6 +1384,7 @@ export const AttendancePage: React.FC = () => {
             loading={loadingLeaves}
             pagination={{ pageSize: 10 }}
             bordered
+            scroll={{ x: 1100 }}
             locale={{
               emptyText: (
                 <Empty
@@ -1483,6 +1503,7 @@ export const AttendancePage: React.FC = () => {
             loading={loadingOvertime}
             pagination={{ pageSize: 10 }}
             bordered
+            scroll={{ x: 1000 }}
             locale={{
               emptyText: (
                 <Empty
@@ -1791,6 +1812,12 @@ export const AttendancePage: React.FC = () => {
           queryClient.invalidateQueries({ queryKey: ['leave-requests-list'] });
         }}
         employees={employees}
+        leaveTypes={leaveTypes}
+      />
+
+      <ManageLeaveTypesModal
+        open={manageLeaveTypesOpen}
+        onClose={() => setManageLeaveTypesOpen(false)}
         leaveTypes={leaveTypes}
       />
 

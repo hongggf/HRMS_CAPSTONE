@@ -4,6 +4,7 @@ import { prisma } from '../config/db';
 import { createCycleSchema, createGoalSchema, createReviewSchema, submitReviewSchema } from '../validators/performanceValidator';
 import { logAudit } from '../services/auditService';
 import { notifyUser } from '../services/notificationService';
+import { getLinkedEmployeeForUser } from './employeeController';
 
 // Cycle Management
 export const getCycles = async (req: Request, res: Response) => {
@@ -387,6 +388,360 @@ export const finalizeReview = async (req: Request, res: Response) => {
       );
     }
     res.json(updated);
+  } catch (error: any) {
+    res.status(400).json({ error: error.message });
+  }
+};
+
+// ======================= EMPLOYEE SELF-SERVICE PERFORMANCE =======================
+
+export const getMyPerformance = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) {
+      return res.status(404).json({ error: 'Employee record not found for authenticated user' });
+    }
+
+    const employee = await prisma.employee.findUnique({
+      where: { id: linkedEmp.id },
+      include: {
+        department: true,
+        position: true,
+        manager: {
+          select: { id: true, firstName: true, lastName: true, employeeId: true },
+        },
+      },
+    });
+
+    if (!employee) {
+      return res.status(404).json({ error: 'Employee record not found for authenticated user' });
+    }
+
+    // 1. Current active or latest cycle
+    let currentCycle = await prisma.performanceCycle.findFirst({
+      where: {
+        status: { in: ['OPEN', 'IN_REVIEW'] },
+      },
+      orderBy: { startDate: 'desc' },
+    });
+
+    if (!currentCycle) {
+      currentCycle = await prisma.performanceCycle.findFirst({
+        orderBy: { startDate: 'desc' },
+      });
+    }
+
+    // 2. Current review for employee in the current cycle
+    let currentReview: any = null;
+    if (currentCycle) {
+      currentReview = await prisma.performanceReview.findFirst({
+        where: {
+          employeeId: employee.id,
+          cycleId: currentCycle.id,
+        },
+        include: {
+          cycle: true,
+          reviewer: {
+            select: { id: true, firstName: true, lastName: true, employeeId: true },
+          },
+          ratings: {
+            include: {
+              goal: true,
+            },
+          },
+        },
+      });
+    }
+
+    // Data isolation & confidentiality: mask tentative ratings & scores if review is not finalized
+    let sanitizedCurrentReview = null;
+    if (currentReview) {
+      const isFinalized = currentReview.status === 'FINALIZED';
+      sanitizedCurrentReview = {
+        id: currentReview.id,
+        cycleId: currentReview.cycleId,
+        cycle: currentReview.cycle,
+        employeeId: currentReview.employeeId,
+        reviewerId: currentReview.reviewerId,
+        reviewer: currentReview.reviewer,
+        status: currentReview.status,
+        employeeFeedback: currentReview.employeeFeedback,
+        acknowledgedAt: currentReview.acknowledgedAt,
+        createdAt: currentReview.createdAt,
+        updatedAt: currentReview.updatedAt,
+        // Only visible when finalized by HR
+        overallScore: isFinalized ? currentReview.overallScore : null,
+        managerFeedback: isFinalized ? currentReview.managerFeedback : null,
+        ratings: isFinalized ? currentReview.ratings : [],
+      };
+    }
+
+    // 3. Employee Goals for current cycle (or all active goals)
+    const goals = await prisma.goal.findMany({
+      where: {
+        employeeId: employee.id,
+        ...(currentCycle ? { cycleId: currentCycle.id } : {}),
+      },
+      include: {
+        cycle: true,
+        kpis: {
+          include: {
+            kpi: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // 4. Completed Performance Reviews (History)
+    const completedReviews = await prisma.performanceReview.findMany({
+      where: {
+        employeeId: employee.id,
+        status: 'FINALIZED',
+      },
+      include: {
+        cycle: true,
+        reviewer: {
+          select: { id: true, firstName: true, lastName: true, employeeId: true },
+        },
+        ratings: {
+          include: {
+            goal: true,
+          },
+        },
+      },
+      orderBy: {
+        cycle: { startDate: 'desc' },
+      },
+    });
+
+    // 5. Officially Approved Promotions (Confidential unapproved ones hidden)
+    const promotions = await prisma.promotionRequest.findMany({
+      where: {
+        employeeId: employee.id,
+        status: 'APPROVED',
+      },
+      include: {
+        currentPosition: true,
+        proposedPosition: true,
+      },
+      orderBy: { effectiveDate: 'desc' },
+    });
+
+    // 6. PIP (Performance Improvement Plan) for the employee
+    const pips = await prisma.improvementPlan.findMany({
+      where: {
+        employeeId: employee.id,
+      },
+      include: {
+        items: {
+          orderBy: { dueDate: 'asc' },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // 7. Development Plan (Verified skills and active training courses)
+    const verifiedSkills = await prisma.employeeSkill.findMany({
+      where: { employeeId: employee.id },
+      orderBy: { acquiredAt: 'desc' },
+    });
+
+    const activeTrainings = await prisma.trainingAssignment.findMany({
+      where: { employeeId: employee.id },
+      include: {
+        training: {
+          include: {
+            category: true,
+            sessions: true,
+          },
+        },
+      },
+      orderBy: { assignedAt: 'desc' },
+      take: 5,
+    });
+
+    // All available performance cycles for filter selection
+    const allCycles = await prisma.performanceCycle.findMany({
+      orderBy: { startDate: 'desc' },
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        employee: {
+          id: employee.id,
+          employeeId: employee.employeeId,
+          firstName: employee.firstName,
+          lastName: employee.lastName,
+          department: employee.department?.name,
+          position: employee.position?.title,
+          manager: employee.manager
+            ? `${employee.manager.firstName} ${employee.manager.lastName}`
+            : null,
+        },
+        currentCycle,
+        currentReview: sanitizedCurrentReview,
+        goals,
+        completedReviews,
+        promotions,
+        pips,
+        developmentPlan: {
+          skills: verifiedSkills,
+          trainings: activeTrainings,
+        },
+        allCycles,
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const getMyGoals = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const employee = await getLinkedEmployeeForUser(authUser);
+
+    if (!employee) {
+      return res.status(404).json({ error: 'Employee record not found for authenticated user' });
+    }
+
+    const { cycleId } = req.query;
+    const where: any = { employeeId: employee.id };
+    if (cycleId) where.cycleId = parseInt(cycleId as string, 10);
+
+    const goals = await prisma.goal.findMany({
+      where,
+      include: {
+        cycle: true,
+        kpis: {
+          include: {
+            kpi: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    res.json(goals);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const submitSelfAssessment = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+    const userId = authUser.id;
+
+    const employee = await getLinkedEmployeeForUser(authUser);
+
+    if (!employee) {
+      return res.status(404).json({ error: 'Employee record not found for authenticated user' });
+    }
+
+    const { cycleId, reviewId, employeeFeedback } = req.body;
+    if (!employeeFeedback || typeof employeeFeedback !== 'string' || employeeFeedback.trim().length === 0) {
+      return res.status(400).json({ error: 'Self-assessment narrative is required' });
+    }
+
+    let review: any = null;
+
+    if (reviewId) {
+      review = await prisma.performanceReview.findUnique({
+        where: { id: parseInt(reviewId, 10) },
+      });
+      if (!review) return res.status(404).json({ error: 'Review not found' });
+      if (review.employeeId !== employee.id) {
+        return res.status(403).json({ error: 'Forbidden: Cannot update another employee review' });
+      }
+    } else if (cycleId) {
+      const cId = parseInt(cycleId, 10);
+      review = await prisma.performanceReview.findFirst({
+        where: {
+          cycleId: cId,
+          employeeId: employee.id,
+        },
+      });
+      if (!review) {
+        review = await prisma.performanceReview.create({
+          data: {
+            cycleId: cId,
+            employeeId: employee.id,
+            reviewerId: employee.managerId || null,
+            status: 'DRAFT',
+            employeeFeedback: employeeFeedback.trim(),
+          },
+        });
+        await logAudit('PERFORMANCE_SELF_ASSESSMENT_SUBMITTED', userId, { reviewId: review.id, cycleId: cId });
+        return res.status(201).json({ success: true, data: review });
+      }
+    } else {
+      return res.status(400).json({ error: 'Either reviewId or cycleId must be provided' });
+    }
+
+    if (review.status === 'FINALIZED') {
+      return res.status(400).json({ error: 'Cannot update self-assessment on a finalized review' });
+    }
+
+    const updated = await prisma.performanceReview.update({
+      where: { id: review.id },
+      data: {
+        employeeFeedback: employeeFeedback.trim(),
+      },
+    });
+
+    await logAudit('PERFORMANCE_SELF_ASSESSMENT_SUBMITTED', userId, { reviewId: review.id });
+    res.json({ success: true, data: updated });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message });
+  }
+};
+
+export const acknowledgeReview = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+    const userId = authUser.id;
+
+    const employee = await getLinkedEmployeeForUser(authUser);
+
+    if (!employee) {
+      return res.status(404).json({ error: 'Employee record not found for authenticated user' });
+    }
+
+    const { id } = req.params;
+    const reviewId = parseInt(id, 10);
+
+    const review = await prisma.performanceReview.findUnique({
+      where: { id: reviewId },
+    });
+
+    if (!review) return res.status(404).json({ error: 'Review not found' });
+    if (review.employeeId !== employee.id) {
+      return res.status(403).json({ error: 'Forbidden: Cannot access another employee review' });
+    }
+
+    if (review.status !== 'FINALIZED') {
+      return res.status(400).json({ error: 'Only finalized reviews can be acknowledged' });
+    }
+
+    const updated = await prisma.performanceReview.update({
+      where: { id: reviewId },
+      data: {
+        acknowledgedAt: new Date(),
+      },
+    });
+
+    await logAudit('PERFORMANCE_REVIEW_ACKNOWLEDGED', userId, { reviewId });
+    res.json({ success: true, data: updated });
   } catch (error: any) {
     res.status(400).json({ error: error.message });
   }

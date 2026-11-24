@@ -171,15 +171,69 @@ export const getEmployees = async (req: Request, res: Response) => {
   }
 };
 
+export const getLinkedEmployeeForUser = async (user: { id: number; email?: string }) => {
+  let linkedEmp = await prisma.employee.findUnique({
+    where: { userId: user.id },
+  });
+
+  // If not linked by userId, match by email and auto-link
+  if (!linkedEmp && user.email) {
+    const byEmail = await prisma.employee.findFirst({
+      where: { email: user.email },
+    });
+    if (byEmail && !byEmail.userId) {
+      linkedEmp = await prisma.employee.update({
+        where: { id: byEmail.id },
+        data: { userId: user.id },
+      });
+    } else if (byEmail) {
+      linkedEmp = byEmail;
+    }
+  }
+
+  return linkedEmp;
+};
+
+export const ensureLeaveBalancesForEmployee = async (
+  employeeId: number,
+  year: number = new Date().getFullYear(),
+) => {
+  const leaveTypes = await prisma.leaveType.findMany();
+  for (const lt of leaveTypes) {
+    await prisma.leaveBalance.upsert({
+      where: {
+        employeeId_leaveTypeId_year: {
+          employeeId,
+          leaveTypeId: lt.id,
+          year,
+        },
+      },
+      update: {},
+      create: {
+        employeeId,
+        leaveTypeId: lt.id,
+        year,
+        balance: lt.daysAllowed,
+        used: 0,
+      },
+    });
+  }
+};
+
 export const getMyEmployeeProfile = async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user?.id;
-    if (!userId) {
+    const authUser = (req as any).user;
+    if (!authUser?.id) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) {
+      return res.status(404).json({ error: 'Employee profile not found for authenticated user' });
+    }
+
     const employee = await prisma.employee.findUnique({
-      where: { userId },
+      where: { id: linkedEmp.id },
       include: {
         department: true,
         position: true,
@@ -209,11 +263,16 @@ export const getMyEmployeeProfile = async (req: Request, res: Response) => {
 
 export const getEmployeeDashboardSummary = async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user?.id;
-    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) {
+      return res.status(404).json({ error: 'Employee record not found for authenticated user' });
+    }
 
     const employee = await prisma.employee.findUnique({
-      where: { userId },
+      where: { id: linkedEmp.id },
       include: {
         department: true,
         position: true,
@@ -226,6 +285,10 @@ export const getEmployeeDashboardSummary = async (req: Request, res: Response) =
     if (!employee) {
       return res.status(404).json({ error: 'Employee record not found for authenticated user' });
     }
+
+    // Ensure leave balances exist for current year
+    const currentYear = new Date().getFullYear();
+    await ensureLeaveBalancesForEmployee(employee.id, currentYear);
 
     // 1. Latest released payslip
     const latestPayslip = await prisma.payroll.findFirst({
@@ -245,7 +308,6 @@ export const getEmployeeDashboardSummary = async (req: Request, res: Response) =
     });
 
     // 2. Leave balances for current year
-    const currentYear = new Date().getFullYear();
     const leaveBalances = await prisma.leaveBalance.findMany({
       where: {
         employeeId: employee.id,
@@ -313,7 +375,7 @@ export const getEmployeeDashboardSummary = async (req: Request, res: Response) =
 
     // 6. Recent notifications
     const recentNotifications = await prisma.notification.findMany({
-      where: { recipientId: userId },
+      where: { recipientId: authUser.id },
       orderBy: { createdAt: 'desc' },
       take: 5
     });
@@ -419,7 +481,7 @@ export const getEmployeeById = async (req: Request, res: Response) => {
       !authUser.roles.some((r: string) => r.startsWith('HR_') || r === 'HEAD_OF_HR');
     
     if (isEmployeeOnly) {
-      const myEmp = await prisma.employee.findUnique({ where: { userId: authUser.id } });
+      const myEmp = await getLinkedEmployeeForUser(authUser);
       if (!myEmp || myEmp.id !== targetId) {
         return res.status(403).json({ error: 'Forbidden: You cannot access another employee profile' });
       }
@@ -595,6 +657,190 @@ export const updateEmployeePosition = async (req: Request, res: Response) => {
 
     await logAudit('EMPLOYEE_POSITION_UPDATED', userId, { employeeId: id });
     res.json(result);
+  } catch (error: any) {
+    res.status(400).json({ error: error.message });
+  }
+};
+
+// ======================= PHASE 5 SELF-SERVICE CONTROLLERS =======================
+
+export const getMyAttendanceHistory = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    const { startDate, endDate, status } = req.query;
+    const where: any = { employeeId: linkedEmp.id };
+    if (status) where.status = status as any;
+    if (startDate || endDate) {
+      where.date = {};
+      if (startDate) where.date.gte = new Date(startDate as string);
+      if (endDate) where.date.lte = new Date(endDate as string);
+    }
+
+    const records = await prisma.attendance.findMany({
+      where,
+      orderBy: { date: 'desc' },
+    });
+    res.json(records);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const getMyTimesheets = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    const timesheets = await prisma.timesheet.findMany({
+      where: { employeeId: linkedEmp.id },
+      orderBy: { startDate: 'desc' },
+    });
+    res.json(timesheets);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const getMyShifts = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    const empShift = await prisma.employeeShift.findUnique({
+      where: { employeeId: linkedEmp.id },
+      include: { shift: true },
+    });
+    res.json(empShift);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const getMyLeaveRequests = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    const requests = await prisma.leaveRequest.findMany({
+      where: { employeeId: linkedEmp.id },
+      include: {
+        leaveType: true,
+        approver: {
+          select: { id: true, email: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json(requests);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const getMyLeaveBalances = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    const currentYear = new Date().getFullYear();
+    // Auto-initialize balances for all configured leave types if not yet created
+    await ensureLeaveBalancesForEmployee(linkedEmp.id, currentYear);
+
+    const balances = await prisma.leaveBalance.findMany({
+      where: {
+        employeeId: linkedEmp.id,
+        year: currentYear,
+      },
+      include: {
+        leaveType: true,
+      },
+      orderBy: { year: 'desc' },
+    });
+    res.json(balances);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const cancelMyLeaveRequest = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    const id = parseInt(req.params.id);
+    const leaveRequest = await prisma.leaveRequest.findUnique({
+      where: { id },
+      include: { leaveType: true },
+    });
+
+    if (!leaveRequest) return res.status(404).json({ error: 'Leave request not found' });
+    if (leaveRequest.employeeId !== linkedEmp.id) {
+      return res.status(403).json({ error: 'Forbidden: Cannot cancel another employee leave request' });
+    }
+
+    if (leaveRequest.status !== 'SUBMITTED' && leaveRequest.status !== 'DRAFT') {
+      return res.status(400).json({ error: `Cannot cancel leave request in ${leaveRequest.status} status` });
+    }
+
+    const updated = await prisma.leaveRequest.update({
+      where: { id },
+      data: { status: 'CANCELLED' },
+      include: { leaveType: true },
+    });
+
+    await logAudit('LEAVE_CANCELLED', authUser.id, { leaveRequestId: id });
+    res.json({ success: true, data: updated });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const updateMyProfile = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    // Restrict editable fields: only phone, gender are permitted
+    // Sensitive employment fields (department, position, basicSalary, status, hireDate) CANNOT be updated
+    const { phone, gender } = req.body;
+    const updated = await prisma.employee.update({
+      where: { id: linkedEmp.id },
+      data: {
+        ...(phone !== undefined ? { phone } : {}),
+        ...(gender !== undefined ? { gender } : {}),
+      },
+      include: {
+        department: true,
+        position: true,
+        documents: true,
+      },
+    });
+
+    await logAudit('EMPLOYEE_PROFILE_UPDATED', authUser.id, { employeeId: linkedEmp.id });
+    res.json({ success: true, data: updated });
   } catch (error: any) {
     res.status(400).json({ error: error.message });
   }

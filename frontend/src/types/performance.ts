@@ -108,6 +108,7 @@ export interface PerformanceReview {
   comments?: string | null;
   employeeFeedback?: string | null;
   managerFeedback?: string | null;
+  acknowledgedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   cycle?: PerformanceCycle;
@@ -295,4 +296,32 @@ export interface AddPipItemInput {
 export interface UpdatePipProgressInput {
   progress: number;
   completionDate?: string | null;
+}
+
+export interface EmployeePerformanceSummary {
+  employee: {
+    id: number;
+    employeeId: string;
+    firstName: string;
+    lastName: string;
+    department?: string;
+    position?: string;
+    manager?: string | null;
+  };
+  currentCycle: PerformanceCycle | null;
+  currentReview: PerformanceReview | null;
+  goals: Goal[];
+  completedReviews: PerformanceReview[];
+  promotions: PromotionRequest[];
+  pips: ImprovementPlan[];
+  developmentPlan: {
+    skills: {
+      id: number;
+      skillName: string;
+      level: string;
+      acquiredAt: string;
+    }[];
+    trainings: any[];
+  };
+  allCycles: PerformanceCycle[];
 }

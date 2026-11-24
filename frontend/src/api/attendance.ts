@@ -109,6 +109,35 @@ export const attendanceApi = {
     return Array.isArray(data) ? data : [];
   },
 
+  createLeaveType: async (payload: {
+    name: string;
+    description?: string;
+    daysAllowed: number;
+    isPaid?: boolean;
+    requiresBalance?: boolean;
+  }): Promise<LeaveType> => {
+    const res = await apiClient.post<
+      LeaveType | { success: boolean; data: LeaveType }
+    >('/leave/types', payload);
+    return ((res.data as any)?.data ?? res.data) as LeaveType;
+  },
+
+  updateLeaveType: async (
+    id: number,
+    payload: {
+      name?: string;
+      description?: string;
+      daysAllowed?: number;
+      isPaid?: boolean;
+      requiresBalance?: boolean;
+    },
+  ): Promise<LeaveType> => {
+    const res = await apiClient.put<
+      LeaveType | { success: boolean; data: LeaveType }
+    >(`/leave/types/${id}`, payload);
+    return ((res.data as any)?.data ?? res.data) as LeaveType;
+  },
+
   getLeaveBalances: async (
     employeeId?: number,
     year?: number,
@@ -153,6 +182,62 @@ export const attendanceApi = {
       LeaveRequest | { success: boolean; data: LeaveRequest }
     >(`/leave/${id}/status`, { status });
     return ((res.data as any)?.data ?? res.data) as LeaveRequest;
+  },
+
+  cancelLeaveRequest: async (
+    id: number,
+  ): Promise<{ success: boolean; data: LeaveRequest }> => {
+    const res = await apiClient.post<{ success: boolean; data: LeaveRequest }>(
+      `/attendance/leaves/${id}/cancel`,
+    );
+    return res.data;
+  },
+
+  // Self-service convenience methods
+  getMyAttendance: async (params?: {
+    startDate?: string;
+    endDate?: string;
+  }): Promise<AttendanceRecord[]> => {
+    const res = await apiClient.get<
+      AttendanceRecord[] | { success: boolean; data: AttendanceRecord[] }
+    >('/employees/me/attendance', { params });
+    const data = (res.data as any)?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
+  },
+
+  getMyTimesheets: async (params?: {
+    startDate?: string;
+    endDate?: string;
+  }): Promise<Timesheet[]> => {
+    const res = await apiClient.get<
+      Timesheet[] | { success: boolean; data: Timesheet[] }
+    >('/employees/me/timesheets', { params });
+    const data = (res.data as any)?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
+  },
+
+  getMyShifts: async (): Promise<EmployeeShift[]> => {
+    const res = await apiClient.get<
+      EmployeeShift[] | { success: boolean; data: EmployeeShift[] }
+    >('/employees/me/shifts');
+    const data = (res.data as any)?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
+  },
+
+  getMyLeaveRequests: async (): Promise<LeaveRequest[]> => {
+    const res = await apiClient.get<
+      LeaveRequest[] | { success: boolean; data: LeaveRequest[] }
+    >('/employees/me/leaves');
+    const data = (res.data as any)?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
+  },
+
+  getMyLeaveBalances: async (): Promise<LeaveBalance[]> => {
+    const res = await apiClient.get<
+      LeaveBalance[] | { success: boolean; data: LeaveBalance[] }
+    >('/employees/me/leaves/balances');
+    const data = (res.data as any)?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
   },
 
   // Overtime Management

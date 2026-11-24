@@ -1,9 +1,9 @@
-version: '3.8'
-
 services:
+  # PostgreSQL Database Service
   db:
     image: postgres:15-alpine
     container_name: hrms-postgres
+    restart: unless-stopped
     ports:
       - "5432:5432"
     environment:
@@ -12,13 +12,58 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-hrms}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    restart: unless-stopped
-    
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d hrms"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - hrms-network
+
+  # HRMS Backend API (Node.js + Express + Prisma)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: hrms-backend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-password}@db:5432/${POSTGRES_DB:-hrms}?schema=public
+      - JWT_SECRET=${JWT_SECRET:-supersecretkey}
+      - JWT_ACCESS_EXPIRES_IN=${JWT_ACCESS_EXPIRES_IN:-15m}
+      - JWT_REFRESH_EXPIRES_IN=${JWT_REFRESH_EXPIRES_IN:-7d}
+      - CORS_ORIGIN=http://localhost:5173,http://localhost:80,http://localhost
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend/uploads:/app/uploads
+    networks:
+      - hrms-network
+
+  # HRMS Frontend Portal (React + Vite + Nginx)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: hrms-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+      - "8080:80"
+    depends_on:
+      - backend
+    networks:
+      - hrms-network
 
 volumes:
   postgres_data:
+    driver: local
+
+networks:
+  hrms-network:
+    driver: bridge

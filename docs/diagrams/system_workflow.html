@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HRMS - System Workflow & Data Flow</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: linear-gradient(135deg, #090d16 0%, #0f172a 50%, #0b1120 100%);
+    color: #f1f5f9;
+    padding: 36px 40px;
+    width: 1920px;
+    min-height: 1080px;
+  }
+  .header {
+    text-align: center;
+    margin-bottom: 24px;
+  }
+  .badge {
+    display: inline-block;
+    padding: 6px 16px;
+    border-radius: 9999px;
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    background: rgba(14, 165, 233, 0.15);
+    color: #38bdf8;
+    border: 1px solid rgba(14, 165, 233, 0.3);
+    margin-bottom: 8px;
+  }
+  h1 {
+    font-size: 34px;
+    font-weight: 800;
+    background: linear-gradient(90deg, #ffffff 0%, #cbd5e1 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 6px;
+  }
+  .subtitle {
+    font-size: 15px;
+    color: #94a3b8;
+  }
+  .swimlane-container {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .flow-row {
+    background: rgba(30, 41, 59, 0.5);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    border-radius: 12px;
+    padding: 16px 20px;
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    gap: 20px;
+    align-items: center;
+    box-shadow: 0 4px 15px -2px rgba(0, 0, 0, 0.25);
+  }
+  .flow-header {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .flow-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #ffffff;
+  }
+  .flow-actor {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 4px;
+    display: inline-block;
+    width: fit-content;
+  }
+  .actor-emp { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); }
+  .actor-hr { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); }
+  .actor-head { background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.3); }
+  .actor-sys { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
+
+  .pipeline-steps {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 12px;
+    position: relative;
+  }
+  .pipeline-box {
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 10px 12px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 86px;
+  }
+  .pipeline-box::after {
+    content: '➔';
+    position: absolute;
+    right: -13px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #475569;
+    font-size: 14px;
+    z-index: 10;
+  }
+  .pipeline-box:last-child::after {
+    display: none;
+  }
+  .box-phase {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #64748b;
+    letter-spacing: 0.5px;
+  }
+  .box-action {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #f1f5f9;
+    margin: 3px 0;
+  }
+  .box-detail {
+    font-size: 11px;
+    color: #94a3b8;
+    line-height: 1.3;
+  }
+  .box-endpoint {
+    display: inline-block;
+    font-family: monospace;
+    font-size: 10px;
+    background: rgba(0, 0, 0, 0.4);
+    padding: 2px 5px;
+    border-radius: 4px;
+    color: #38bdf8;
+    margin-top: 4px;
+  }
+
+  .tech-banner {
+    margin-top: 20px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .tech-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .tech-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: #1e293b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 13px;
+    color: #38bdf8;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .tech-desc h5 {
+    font-size: 13px;
+    color: #f8fafc;
+    font-weight: 600;
+  }
+  .tech-desc p {
+    font-size: 11px;
+    color: #94a3b8;
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="badge">Architecture & Data Processing Pipeline</div>
+  <h1>System Workflow & Inter-Module Communication</h1>
+  <div class="subtitle">Detailed transition states, security checkpoints, controller execution, and real-time event distribution</div>
+</div>
+
+<div class="swimlane-container">
+
+  <!-- 1. Authentication & Security Flow -->
+  <div class="flow-row">
+    <div class="flow-header">
+      <div class="flow-title">1. Authentication & Authorization</div>
+      <div class="flow-actor actor-sys">SECURITY GATEWAY</div>
+    </div>
+    <div class="pipeline-steps">
+      <div class="pipeline-box">
+        <span class="box-phase">Step 1: Credential</span>
+        <span class="box-action">Login Request</span>
+        <span class="box-detail">Submits email/pwd</span>
+        <span class="box-endpoint">POST /auth/login</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 2: Verification</span>
+        <span class="box-action">Argon2/Bcrypt Hash</span>
+        <span class="box-detail">Validates hash match</span>
+        <span class="box-endpoint">User.findUnique</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 3: Token Minting</span>
+        <span class="box-action">JWT Dual Tokens</span>
+        <span class="box-detail">Access (15m) + Refresh</span>
+        <span class="box-endpoint">sign(userId, roles)</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 4: Guard</span>
+        <span class="box-action">RBAC Middleware</span>
+        <span class="box-detail">Checks permissions</span>
+        <span class="box-endpoint">requireRole / Perm</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 5: Context</span>
+        <span class="box-action">Inject Auth Context</span>
+        <span class="box-detail">Sets req.user / employee</span>
+        <span class="box-endpoint">req.user.employeeId</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Attendance & Leave Lifecycle Flow -->
+  <div class="flow-row">
+    <div class="flow-header">
+      <div class="flow-title">2. Attendance & Leave Tracking</div>
+      <div class="flow-actor actor-emp">EMPLOYEE &bull; HR_ATTENDANCE</div>
+    </div>
+    <div class="pipeline-steps">
+      <div class="pipeline-box">
+        <span class="box-phase">Step 1: Check-in</span>
+        <span class="box-action">Clock In Request</span>
+        <span class="box-detail">Date/time recorded</span>
+        <span class="box-endpoint">POST /attendance/check-in</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 2: Leave Filing</span>
+        <span class="box-action">Submit Leave Form</span>
+        <span class="box-detail">Select type, start/end</span>
+        <span class="box-endpoint">POST /employee/leaves</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 3: Verification</span>
+        <span class="box-action">Balance Validation</span>
+        <span class="box-detail">Ensure available quota</span>
+        <span class="box-endpoint">LeaveBalance check</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 4: Review</span>
+        <span class="box-action">HR Approve / Reject</span>
+        <span class="box-detail">Updates status to APPROVED</span>
+        <span class="box-endpoint">PATCH /leave/requests/:id</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 5: Push Event</span>
+        <span class="box-action">Live Notification</span>
+        <span class="box-detail">ESS updates balance</span>
+        <span class="box-endpoint">emit: LEAVE_STATUS</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Payroll Calculation & Disbursement Flow -->
+  <div class="flow-row">
+    <div class="flow-header">
+      <div class="flow-title">3. Payroll Calculation & Lock</div>
+      <div class="flow-actor actor-hr">HR_PAYROLL &bull; HEAD_OF_HR</div>
+    </div>
+    <div class="pipeline-steps">
+      <div class="pipeline-box">
+        <span class="box-phase">Step 1: Cycle Init</span>
+        <span class="box-action">Create Pay Period</span>
+        <span class="box-detail">Set monthly start/end</span>
+        <span class="box-endpoint">POST /payroll/periods</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 2: Engine Run</span>
+        <span class="box-action">Calculate Payroll</span>
+        <span class="box-detail">Base + OT - Tax/Deduct</span>
+        <span class="box-endpoint">POST .../:id/calculate</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 3: Submission</span>
+        <span class="box-action">Submit to Review</span>
+        <span class="box-detail">Status -> PENDING_APPROVAL</span>
+        <span class="box-endpoint">POST .../:id/submit</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 4: Sign-off</span>
+        <span class="box-action">Head of HR Approval</span>
+        <span class="box-detail">Approves & sets APPROVED</span>
+        <span class="box-endpoint">POST .../:id/approve</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 5: Disbursal</span>
+        <span class="box-action">Lock & Publish Payslips</span>
+        <span class="box-detail">Status -> LOCKED; Released</span>
+        <span class="box-endpoint">GET /employee/payslips</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Performance Appraisal Lifecycle Flow -->
+  <div class="flow-row">
+    <div class="flow-header">
+      <div class="flow-title">4. Performance Appraisal & Goals</div>
+      <div class="flow-actor actor-head">HR_PERFORMANCE &bull; EMPLOYEE</div>
+    </div>
+    <div class="pipeline-steps">
+      <div class="pipeline-box">
+        <span class="box-phase">Step 1: Cycle Config</span>
+        <span class="box-action">Create Review Cycle</span>
+        <span class="box-detail">Set period & rubric</span>
+        <span class="box-endpoint">POST /performance/cycles</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 2: Goal Assign</span>
+        <span class="box-action">Assign KPIs & Goals</span>
+        <span class="box-detail">Specific employee targets</span>
+        <span class="box-endpoint">POST /performance/goals</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 3: Self-Assess</span>
+        <span class="box-action">Employee Assessment</span>
+        <span class="box-detail">Submit self-ratings</span>
+        <span class="box-endpoint">POST .../self-assessment</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 4: Supervisor</span>
+        <span class="box-action">Evaluate & Finalize</span>
+        <span class="box-detail">Score weights & feedback</span>
+        <span class="box-endpoint">POST .../evaluate</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 5: Sign-off</span>
+        <span class="box-action">Acknowledge Review</span>
+        <span class="box-detail">Employee reads & accepts</span>
+        <span class="box-endpoint">POST .../acknowledge</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Learning & Development Flow -->
+  <div class="flow-row">
+    <div class="flow-header">
+      <div class="flow-title">5. Learning Plan & Certification</div>
+      <div class="flow-actor actor-hr">HR_LND &bull; EMPLOYEE</div>
+    </div>
+    <div class="pipeline-steps">
+      <div class="pipeline-box">
+        <span class="box-phase">Step 1: Catalog</span>
+        <span class="box-action">Create Course</span>
+        <span class="box-detail">Title, syllabus, instructor</span>
+        <span class="box-endpoint">POST /lnd/courses</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 2: Training Plan</span>
+        <span class="box-action">Formulate Plan</span>
+        <span class="box-detail">Target competencies</span>
+        <span class="box-endpoint">POST /lnd/plans</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 3: Enrollment</span>
+        <span class="box-action">Assign Employee</span>
+        <span class="box-detail">Creates assignment record</span>
+        <span class="box-endpoint">POST .../assign</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 4: Attendance</span>
+        <span class="box-action">Log Class Session</span>
+        <span class="box-detail">Records presence & hours</span>
+        <span class="box-endpoint">POST .../attendance</span>
+      </div>
+      <div class="pipeline-box">
+        <span class="box-phase">Step 5: Certification</span>
+        <span class="box-action">Mark Completed</span>
+        <span class="box-detail">Visible in My Learning</span>
+        <span class="box-endpoint">GET /employee/trainings</span>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- System Integration Highlights -->
+<div class="tech-banner">
+  <div class="tech-item">
+    <div class="tech-icon">DB</div>
+    <div class="tech-desc">
+      <h5>Single Source of Truth</h5>
+      <p>Zero data duplication across PostgreSQL & Prisma ORM</p>
+    </div>
+  </div>
+  <div class="tech-item">
+    <div class="tech-icon">SEC</div>
+    <div class="tech-desc">
+      <h5>Strict Tenant Isolation</h5>
+      <p>All employee endpoints resolve ID exclusively from JWT</p>
+    </div>
+  </div>
+  <div class="tech-item">
+    <div class="tech-icon">WS</div>
+    <div class="tech-desc">
+      <h5>Real-Time WebSocket Engine</h5>
+      <p>Instant push notifications for payroll, leave, & review events</p>
+    </div>
+  </div>
+  <div class="tech-item">
+    <div class="tech-icon">AUD</div>
+    <div class="tech-desc">
+      <h5>Comprehensive Audit Logs</h5>
+      <p>Automated timestamping, state locking, and approval history</p>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

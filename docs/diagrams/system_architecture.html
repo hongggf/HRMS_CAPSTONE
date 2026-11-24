@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HRMS - System Architecture</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: linear-gradient(135deg, #090d16 0%, #0f172a 50%, #0b1120 100%);
+    color: #f1f5f9;
+    padding: 34px 40px;
+    width: 1920px;
+    min-height: 1080px;
+  }
+  .header {
+    text-align: center;
+    margin-bottom: 24px;
+  }
+  .badge {
+    display: inline-block;
+    padding: 6px 16px;
+    border-radius: 9999px;
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    margin-bottom: 8px;
+  }
+  h1 {
+    font-size: 34px;
+    font-weight: 800;
+    background: linear-gradient(90deg, #ffffff 0%, #cbd5e1 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 6px;
+  }
+  .subtitle {
+    font-size: 15px;
+    color: #94a3b8;
+  }
+
+  .arch-grid {
+    display: grid;
+    grid-template-columns: 280px 320px 1fr 340px;
+    gap: 20px;
+    align-items: stretch;
+  }
+
+  .tier-col {
+    background: rgba(30, 41, 59, 0.5);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    border-radius: 14px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    position: relative;
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+  }
+
+  .tier-col::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; height: 3px;
+    border-radius: 14px 14px 0 0;
+  }
+  .t-client::before { background: linear-gradient(90deg, #38bdf8, #2563eb); }
+  .t-gateway::before { background: linear-gradient(90deg, #34d399, #059669); }
+  .t-backend::before { background: linear-gradient(90deg, #818cf8, #6366f1); }
+  .t-data::before { background: linear-gradient(90deg, #fbbf24, #f59e0b); }
+
+  .tier-header {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding-bottom: 12px;
+  }
+  .tier-tag {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #94a3b8;
+    margin-bottom: 4px;
+  }
+  .tier-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: #ffffff;
+  }
+
+  .node-card {
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .node-card.highlight {
+    background: rgba(15, 23, 42, 0.9);
+    border-color: rgba(99, 102, 241, 0.4);
+    box-shadow: inset 0 0 15px rgba(99, 102, 241, 0.1);
+  }
+  .node-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .node-port {
+    font-family: monospace;
+    font-size: 11px;
+    background: rgba(255, 255, 255, 0.1);
+    padding: 2px 6px;
+    border-radius: 4px;
+    color: #38bdf8;
+  }
+  .node-desc {
+    font-size: 12px;
+    color: #94a3b8;
+    line-height: 1.4;
+  }
+  .node-list {
+    margin-top: 4px;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .node-list li {
+    font-size: 11.5px;
+    color: #cbd5e1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .node-list li::before {
+    content: '•';
+    color: #818cf8;
+    font-weight: bold;
+  }
+
+  .backend-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+
+  .footer-bar {
+    margin-top: 20px;
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .footer-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .docker-chip {
+    background: #0284c7;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .footer-text {
+    font-size: 12.5px;
+    color: #94a3b8;
+  }
+  .footer-cmd {
+    font-family: monospace;
+    font-size: 12px;
+    background: #000000;
+    color: #34d399;
+    padding: 6px 14px;
+    border-radius: 6px;
+    border: 1px solid #1e293b;
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="badge">Multi-Tier Container Architecture</div>
+  <h1>HRMS Full-Stack System Architecture</h1>
+  <div class="subtitle">Complete topology covering presentation clients, edge ingress proxy, modular micro-controllers, and persistent relational storage</div>
+</div>
+
+<div class="arch-grid">
+
+  <!-- 1. Client Tier -->
+  <div class="tier-col t-client">
+    <div class="tier-header">
+      <div class="tier-tag">TIER 1 &bull; PRESENTATION</div>
+      <div class="tier-title">User Clients</div>
+    </div>
+
+    <div class="node-card">
+      <div class="node-title">
+        <span>HR Admin Portal</span>
+        <span class="node-port">Desktop</span>
+      </div>
+      <div class="node-desc">Full administration dashboard for HR Specialists, Officers, & Head of HR.</div>
+      <ul class="node-list">
+        <li>Recruitment & Applicant Kanban</li>
+        <li>Payroll Calculation Register</li>
+        <li>Attendance Logs & Leave Quotas</li>
+        <li>Review Cycles & Goal Weighting</li>
+      </ul>
+    </div>
+
+    <div class="node-card">
+      <div class="node-title">
+        <span>Employee Portal (ESS)</span>
+        <span class="node-port">Responsive</span>
+      </div>
+      <div class="node-desc">Direct self-service interface dedicated for regular employees.</div>
+      <ul class="node-list">
+        <li>Personal Payslip History & PDFs</li>
+        <li>Clock-In / Clock-Out & Leaves</li>
+        <li>My Learning & Trainings</li>
+        <li>Self-Assessment & Appraisals</li>
+      </ul>
+    </div>
+
+    <div class="node-card">
+      <div class="node-title">
+        <span>UI Technology Stack</span>
+      </div>
+      <ul class="node-list">
+        <li>React 18 & TypeScript</li>
+        <li>Vite Bundler & TailwindCSS</li>
+        <li>Lucide Icons & Headless UI</li>
+        <li>Native WebSocket Client</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- 2. Gateway & Ingress Tier -->
+  <div class="tier-col t-gateway">
+    <div class="tier-header">
+      <div class="tier-tag">TIER 2 &bull; INGRESS & PROXY</div>
+      <div class="tier-title">Reverse Proxy</div>
+    </div>
+
+    <div class="node-card highlight">
+      <div class="node-title">
+        <span>Nginx Web Server</span>
+        <span class="node-port">:5173 / :8080</span>
+      </div>
+      <div class="node-desc">Alpine Linux Nginx container serving compiled static assets & routing traffic.</div>
+      <ul class="node-list">
+        <li>SPA Fallback Routing (`try_files`)</li>
+        <li>Gzip / Brotli Compression</li>
+        <li>Cache Headers for Static Bundles</li>
+      </ul>
+    </div>
+
+    <div class="node-card">
+      <div class="node-title">
+        <span>API Reverse Proxy</span>
+        <span class="node-port">/api/*</span>
+      </div>
+      <div class="node-desc">Proxies HTTP requests to `http://backend:3000` over internal bridge network.</div>
+      <ul class="node-list">
+        <li>Preserves Host & Client IP Headers</li>
+        <li>Cross-Origin Request Mitigation</li>
+        <li>Buffers large JSON payloads</li>
+      </ul>
+    </div>
+
+    <div class="node-card">
+      <div class="node-title">
+        <span>WebSocket Tunnel</span>
+        <span class="node-port">/ws</span>
+      </div>
+      <div class="node-desc">Transparent protocol upgrade for persistent real-time communication.</div>
+      <ul class="node-list">
+        <li>`Upgrade $http_upgrade`</li>
+        <li>`Connection "upgrade"`</li>
+        <li>Infinite read/send timeout</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- 3. Application Tier -->
+  <div class="tier-col t-backend">
+    <div class="tier-header">
+      <div class="tier-tag">TIER 3 &bull; APPLICATION SERVICES</div>
+      <div class="tier-title">Node.js / Express Core</div>
+    </div>
+
+    <div class="node-card highlight">
+      <div class="node-title">
+        <span>Enterprise Express API Server</span>
+        <span class="node-port">:3000</span>
+      </div>
+      <div class="node-desc">Node.js 20 Alpine container with full security middleware pipeline and domain modularity.</div>
+    </div>
+
+    <div class="backend-grid">
+      <div class="node-card">
+        <div class="node-title"><span>Security Pipeline</span></div>
+        <ul class="node-list">
+          <li>JWT Bearer Token Auth</li>
+          <li>RBAC Middleware (8 Roles)</li>
+          <li>Zod Request Validator</li>
+          <li>Helmet Security Headers</li>
+        </ul>
+      </div>
+
+      <div class="node-card">
+        <div class="node-title"><span>Employee ESS Module</span></div>
+        <ul class="node-list">
+          <li>JWT Identity Resolution</li>
+          <li>Personal Payslips & Leaves</li>
+          <li>My Learning Plans</li>
+          <li>Performance Review Signoff</li>
+        </ul>
+      </div>
+
+      <div class="node-card">
+        <div class="node-title"><span>Payroll Engine</span></div>
+        <ul class="node-list">
+          <li>Automatic Batch Calculation</li>
+          <li>Tax, OT & Deductions</li>
+          <li>Approval State Machine</li>
+          <li>Locked Digital Payslips</li>
+        </ul>
+      </div>
+
+      <div class="node-card">
+        <div class="node-title"><span>Attendance & Leaves</span></div>
+        <ul class="node-list">
+          <li>Check-in / Check-out</li>
+          <li>Tardiness / Overtime Calc</li>
+          <li>Leave Balance Engine</li>
+          <li>Multi-tier Approvals</li>
+        </ul>
+      </div>
+
+      <div class="node-card">
+        <div class="node-title"><span>Appraisal & L&D</span></div>
+        <ul class="node-list">
+          <li>Review Cycles & SMART Goals</li>
+          <li>Self & Supervisor Ratings</li>
+          <li>Course Catalog & Plans</li>
+          <li>Attendance & Certificates</li>
+        </ul>
+      </div>
+
+      <div class="node-card">
+        <div class="node-title"><span>Real-time WebSocket</span></div>
+        <ul class="node-list">
+          <li>Bi-directional Event Socket</li>
+          <li>Instant Status Broadcasts</li>
+          <li>Notification Count Badges</li>
+          <li>Zero Polling Overhead</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Persistence & Storage Tier -->
+  <div class="tier-col t-data">
+    <div class="tier-header">
+      <div class="tier-tag">TIER 4 &bull; PERSISTENCE</div>
+      <div class="tier-title">Data & Storage</div>
+    </div>
+
+    <div class="node-card highlight">
+      <div class="node-title">
+        <span>Prisma ORM Layer</span>
+        <span class="node-port">Type-Safe</span>
+      </div>
+      <div class="node-desc">Schema-driven query builder with migration engine and connection pooling.</div>
+      <ul class="node-list">
+        <li>Automated Database Migrations</li>
+        <li>Serializable Transaction Isolation</li>
+        <li>Auto Master Seeder (`seed.js`)</li>
+      </ul>
+    </div>
+
+    <div class="node-card">
+      <div class="node-title">
+        <span>PostgreSQL 15</span>
+        <span class="node-port">:5432</span>
+      </div>
+      <div class="node-desc">ACID compliant relational database storing all enterprise business entities.</div>
+      <ul class="node-list">
+        <li>20+ Normalized Tables</li>
+        <li>Foreign Keys & Cascade Rules</li>
+        <li>Multi-Index Query Optimization</li>
+      </ul>
+    </div>
+
+    <div class="node-card">
+      <div class="node-title">
+        <span>Storage Volumes</span>
+      </div>
+      <ul class="node-list">
+        <li>`postgres_data` (Named Volume)</li>
+        <li>`./backend/uploads` (Files & PDFs)</li>
+        <li>Ephemeral Node Container Storage</li>
+      </ul>
+    </div>
+  </div>
+
+</div>
+
+<!-- Footer Info -->
+<div class="footer-bar">
+  <div class="footer-left">
+    <div class="docker-chip">Docker Compose</div>
+    <div class="footer-text">
+      Isolated bridge network: <strong style="color: #f1f5f9;">hrms-network</strong> &bull; Zero configuration required &bull; Auto-provisioning & seeding on startup
+    </div>
+  </div>
+  <div class="footer-cmd">docker compose up --build -d</div>
+</div>
+
+</body>
+</html>

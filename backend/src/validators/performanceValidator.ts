@@ -41,3 +41,13 @@ export const submitReviewSchema = z.object({
   employeeFeedback: z.string().optional(),
   managerFeedback: z.string().optional(),
 });
+
+export const submitSelfAssessmentSchema = z.object({
+  cycleId: z.number().positive().optional(),
+  reviewId: z.number().positive().optional(),
+  employeeFeedback: z.string().min(1, 'Self-assessment narrative is required'),
+});
+
+export const acknowledgeReviewSchema = z.object({
+  comments: z.string().optional(),
+});

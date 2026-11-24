@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HRMS - Complete Business Workflow</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: linear-gradient(135deg, #090d16 0%, #0f172a 50%, #0b1120 100%);
+    color: #f1f5f9;
+    padding: 36px 40px;
+    width: 1920px;
+    min-height: 1080px;
+  }
+  .header {
+    text-align: center;
+    margin-bottom: 28px;
+  }
+  .badge {
+    display: inline-block;
+    padding: 6px 16px;
+    border-radius: 9999px;
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    background: rgba(99, 102, 241, 0.15);
+    color: #818cf8;
+    border: 1px solid rgba(99, 102, 241, 0.3);
+    margin-bottom: 8px;
+  }
+  h1 {
+    font-size: 34px;
+    font-weight: 800;
+    background: linear-gradient(90deg, #ffffff 0%, #cbd5e1 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 6px;
+  }
+  .subtitle {
+    font-size: 15px;
+    color: #94a3b8;
+  }
+  .grid-container {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+    margin-bottom: 22px;
+  }
+  .card {
+    background: rgba(30, 41, 59, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    border-radius: 14px;
+    padding: 20px 22px;
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+    position: relative;
+    overflow: hidden;
+  }
+  .card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; height: 3px;
+  }
+  .c-blue::before { background: linear-gradient(90deg, #38bdf8, #2563eb); }
+  .c-purple::before { background: linear-gradient(90deg, #c084fc, #9333ea); }
+  .c-emerald::before { background: linear-gradient(90deg, #34d399, #059669); }
+  .c-amber::before { background: linear-gradient(90deg, #fbbf24, #d97706); }
+  .c-rose::before { background: linear-gradient(90deg, #f43f5e, #be123c); }
+  .c-indigo::before { background: linear-gradient(90deg, #818cf8, #4f46e5); }
+
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .card-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .role-tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #cbd5e1;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: relative;
+  }
+  .step-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .step-num {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #334155;
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .step-content h4 {
+    font-size: 13px;
+    font-weight: 600;
+    color: #e2e8f0;
+    margin-bottom: 2px;
+  }
+  .step-content p {
+    font-size: 11.5px;
+    color: #94a3b8;
+    line-height: 1.35;
+  }
+  .full-width-card {
+    background: linear-gradient(90deg, rgba(30, 41, 59, 0.8) 0%, rgba(15, 23, 42, 0.9) 100%);
+    border: 1px solid rgba(99, 102, 241, 0.3);
+    border-radius: 14px;
+    padding: 20px 24px;
+    box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
+    position: relative;
+  }
+  .full-width-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; height: 3px;
+    background: linear-gradient(90deg, #6366f1, #38bdf8, #34d399);
+  }
+  .portal-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .portal-pill {
+    background: rgba(15, 23, 42, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 12px 14px;
+    text-align: center;
+  }
+  .portal-pill h5 {
+    font-size: 13px;
+    font-weight: 700;
+    color: #f8fafc;
+    margin-bottom: 4px;
+  }
+  .portal-pill p {
+    font-size: 11px;
+    color: #94a3b8;
+  }
+  .footer-legend {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    margin-top: 18px;
+    font-size: 12px;
+    color: #64748b;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="badge">Enterprise Human Resource Management System</div>
+  <h1>End-to-End Business Operations & Workflow</h1>
+  <div class="subtitle">Complete HR lifecycle from talent acquisition and core records to payroll disbarment and self-service empowerment</div>
+</div>
+
+<div class="grid-container">
+  <!-- 1. Talent Acquisition -->
+  <div class="card c-blue">
+    <div class="card-header">
+      <div class="card-title">1. Talent Acquisition & Onboarding</div>
+      <div class="role-tag">HR_RECRUITMENT / ADMIN</div>
+    </div>
+    <div class="step-list">
+      <div class="step-item">
+        <div class="step-num" style="background:#2563eb;">1</div>
+        <div class="step-content">
+          <h4>Job Requisition & Publishing</h4>
+          <p>Create job postings, define requirements, salary ranges, and competencies.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#2563eb;">2</div>
+        <div class="step-content">
+          <h4>Application & Pipeline Review</h4>
+          <p>Collect resumes, track candidate status across pipeline stages, screen applicants.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#2563eb;">3</div>
+        <div class="step-content">
+          <h4>Interview & Scoring</h4>
+          <p>Schedule interviews, record interviewer evaluations, compile overall scores.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#2563eb;">4</div>
+        <div class="step-content">
+          <h4>Offer & Automatic Provisioning</h4>
+          <p>Generate offer letter, upon hire auto-provision user account and employee record.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Attendance & Leave -->
+  <div class="card c-emerald">
+    <div class="card-header">
+      <div class="card-title">2. Time & Attendance / Leave Lifecycle</div>
+      <div class="role-tag">HR_ATTENDANCE / EMPLOYEE</div>
+    </div>
+    <div class="step-list">
+      <div class="step-item">
+        <div class="step-num" style="background:#059669;">1</div>
+        <div class="step-content">
+          <h4>Daily Check-in & Check-out</h4>
+          <p>Real-time geofenced/timestamped attendance check-in, tracking work hours & breaks.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#059669;">2</div>
+        <div class="step-content">
+          <h4>Anomaly Detection & Overtime</h4>
+          <p>Automated flagging of tardiness, early leaves, absences, and overtime hours.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#059669;">3</div>
+        <div class="step-content">
+          <h4>Leave Request Submission</h4>
+          <p>Employee requests annual/sick/unpaid leave with balance validation.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#059669;">4</div>
+        <div class="step-content">
+          <h4>HR Review & Live Balance Deduction</h4>
+          <p>Authorized HR officer approves/rejects; ledger updates balances instantly.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Payroll Lifecycle -->
+  <div class="card c-amber">
+    <div class="card-header">
+      <div class="card-title">3. Monthly Payroll Processing</div>
+      <div class="role-tag">HR_PAYROLL / HEAD_OF_HR</div>
+    </div>
+    <div class="step-list">
+      <div class="step-item">
+        <div class="step-num" style="background:#d97706;">1</div>
+        <div class="step-content">
+          <h4>Create Period & Sync Data</h4>
+          <p>Define pay cycle dates; automatically aggregate attendance, leaves, and salary structures.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#d97706;">2</div>
+        <div class="step-content">
+          <h4>Batch Calculation Engine</h4>
+          <p>Calculate base salary, allowances, overtime pay, deductions, tax brackets, and net pay.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#d97706;">3</div>
+        <div class="step-content">
+          <h4>Adjustment & Multi-tier Approval</h4>
+          <p>HR_PAYROLL audits and submits to HEAD_OF_HR for formal sign-off.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#d97706;">4</div>
+        <div class="step-content">
+          <h4>Lock, Disburse & Release Payslips</h4>
+          <p>Lock period, generate official digital payslips, and publish securely to Employee Portal.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Performance Management -->
+  <div class="card c-purple">
+    <div class="card-header">
+      <div class="card-title">4. Performance Appraisal & Goals</div>
+      <div class="role-tag">HR_PERFORMANCE / EMPLOYEE</div>
+    </div>
+    <div class="step-list">
+      <div class="step-item">
+        <div class="step-num" style="background:#9333ea;">1</div>
+        <div class="step-content">
+          <h4>Appraisal Cycle Creation</h4>
+          <p>Define evaluation windows (Q1/Annual), rating scales, and company-wide competencies.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#9333ea;">2</div>
+        <div class="step-content">
+          <h4>Goal Assignment & Weighting</h4>
+          <p>Set SMART goals, key performance indicators (KPIs), and target metrics for each role.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#9333ea;">3</div>
+        <div class="step-content">
+          <h4>Self-Assessment & Manager Review</h4>
+          <p>Employee evaluates own milestones; authorized supervisor grades performance & gives feedback.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#9333ea;">4</div>
+        <div class="step-content">
+          <h4>Finalization & Acknowledgment</h4>
+          <p>Review completed, results finalized; employee reads feedback and confirms acknowledgement.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Learning & Development -->
+  <div class="card c-rose">
+    <div class="card-header">
+      <div class="card-title">5. Learning & Professional Growth</div>
+      <div class="role-tag">HR_LND / EMPLOYEE</div>
+    </div>
+    <div class="step-list">
+      <div class="step-item">
+        <div class="step-num" style="background:#be123c;">1</div>
+        <div class="step-content">
+          <h4>Course Catalog & Curriculum</h4>
+          <p>Build training library, internal/external courses, instructors, and prerequisites.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#be123c;">2</div>
+        <div class="step-content">
+          <h4>Training Needs & Plan Creation</h4>
+          <p>Map training needs based on performance gaps or organizational skill targets.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#be123c;">3</div>
+        <div class="step-content">
+          <h4>Targeted Employee Assignment</h4>
+          <p>Enroll employees in training plans; instant push notification sent to ESS portal.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#be123c;">4</div>
+        <div class="step-content">
+          <h4>Attendance & Completion Tracking</h4>
+          <p>Record session attendance, verify completion status, and log certifications in profile.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. Governance & Administration -->
+  <div class="card c-indigo">
+    <div class="card-header">
+      <div class="card-title">6. Core HR, Governance & Audit</div>
+      <div class="role-tag">HEAD_OF_HR / HR_ADMIN</div>
+    </div>
+    <div class="step-list">
+      <div class="step-item">
+        <div class="step-num" style="background:#4f46e5;">1</div>
+        <div class="step-content">
+          <h4>Organization Master Data</h4>
+          <p>Manage multi-level departments, positions, leave types, and organizational hierarchies.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#4f46e5;">2</div>
+        <div class="step-content">
+          <h4>RBAC Role & Permission Matrix</h4>
+          <p>Strict access controls assigning granular permissions across 8 distinct administrative roles.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#4f46e5;">3</div>
+        <div class="step-content">
+          <h4>Audit Trail & Security Monitoring</h4>
+          <p>Immutable logging of administrative actions, payroll approvals, and salary adjustments.</p>
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num" style="background:#4f46e5;">4</div>
+        <div class="step-content">
+          <h4>System Analytics & Executive Reports</h4>
+          <p>Headcount trends, retention rates, payroll expenditure analysis, and compliance metrics.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Unified Employee Self-Service Layer -->
+<div class="full-width-card">
+  <div class="card-header" style="margin-bottom: 8px;">
+    <div class="card-title" style="font-size: 19px;">
+      <span style="color: #38bdf8;">Unified Employee Self-Service (ESS) Portal</span>
+      <span style="font-size: 12px; color: #94a3b8; font-weight: 400; margin-left: 10px;">Direct Employee Window &bull; Real-Time Backend Integration &bull; Zero Mock Data</span>
+    </div>
+    <div class="role-tag" style="background: rgba(56, 189, 248, 0.2); color: #38bdf8; border-color: rgba(56, 189, 248, 0.4);">ROLE: EMPLOYEE</div>
+  </div>
+  <p style="font-size: 13px; color: #cbd5e1; line-height: 1.5;">
+    Connected directly to the authoritative database. Any action taken by HR specialists immediately reflects on the employee's portal view through authenticated REST APIs and live WebSocket events.
+  </p>
+  <div class="portal-grid">
+    <div class="portal-pill">
+      <h5>Digital Payslips</h5>
+      <p>View released statements, tax breakdown & PDF download</p>
+    </div>
+    <div class="portal-pill">
+      <h5>Time & Attendance</h5>
+      <p>Clock in/out, view month logs, overtime hours & shift status</p>
+    </div>
+    <div class="portal-pill">
+      <h5>Leave Requests</h5>
+      <p>Submit applications, check live balances & approval status</p>
+    </div>
+    <div class="portal-pill">
+      <h5>My Learning</h5>
+      <p>Access assigned training plans, materials & completion</p>
+    </div>
+    <div class="portal-pill">
+      <h5>Performance</h5>
+      <p>Fill self-assessment, view manager rating & acknowledge</p>
+    </div>
+    <div class="portal-pill">
+      <h5>Live Notifications</h5>
+      <p>Real-time event badges, alerts & activity notifications</p>
+    </div>
+  </div>
+</div>
+
+<div class="footer-legend">
+  <div class="legend-item"><div class="legend-dot" style="background:#38bdf8;"></div> Talent Acquisition</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#059669;"></div> Attendance & Leaves</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#d97706;"></div> Payroll & Finance</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#9333ea;"></div> Performance & Goals</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#be123c;"></div> Learning & Development</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#4f46e5;"></div> Governance & Audit</div>
+</div>
+
+</body>
+</html>

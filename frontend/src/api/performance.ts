@@ -219,4 +219,41 @@ export const performanceApi = {
     );
     return (res.data as any)?.data ?? res.data;
   },
+
+  // Employee Self-Service Performance Endpoints
+  getMyPerformance: async (): Promise<any> => {
+    const res = await apiClient.get<
+      any | { success: boolean; data: any }
+    >('/employees/me/performance');
+    const data = (res.data as any)?.data ?? res.data;
+    return data;
+  },
+
+  getMyGoals: async (cycleId?: number): Promise<Goal[]> => {
+    const params: Record<string, any> = {};
+    if (cycleId) params.cycleId = cycleId;
+    const res = await apiClient.get<
+      Goal[] | { success: boolean; data: Goal[] }
+    >('/employees/me/goals', { params });
+    const data = (res.data as any)?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
+  },
+
+  submitSelfAssessment: async (payload: {
+    cycleId?: number;
+    reviewId?: number;
+    employeeFeedback: string;
+  }): Promise<any> => {
+    const res = await apiClient.post<
+      any | { success: boolean; data: any }
+    >('/employees/me/self-assessments', payload);
+    return (res.data as any)?.data ?? res.data;
+  },
+
+  acknowledgeReview: async (reviewId: number): Promise<any> => {
+    const res = await apiClient.post<
+      any | { success: boolean; data: any }
+    >(`/employees/me/reviews/${reviewId}/acknowledge`);
+    return (res.data as any)?.data ?? res.data;
+  },
 };

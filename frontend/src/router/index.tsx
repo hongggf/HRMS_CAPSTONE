@@ -23,6 +23,11 @@ import { EmployeeActivatePage } from '../pages/employee/EmployeeActivatePage';
 import { EmployeeDashboardPage } from '../pages/employee/EmployeeDashboardPage';
 import { EmployeePayslipsPage } from '../pages/employee/EmployeePayslipsPage';
 import { EmployeeLearningPage } from '../pages/employee/EmployeeLearningPage';
+import { EmployeePerformancePage } from '../pages/employee/EmployeePerformancePage';
+import { EmployeeAttendancePage } from '../pages/employee/EmployeeAttendancePage';
+import { EmployeeLeavePage } from '../pages/employee/EmployeeLeavePage';
+import { EmployeeProfilePage } from '../pages/employee/EmployeeProfilePage';
+import { EmployeeNotificationsPage } from '../pages/employee/EmployeeNotificationsPage';
 import { useAuthStore } from '../store/useAuthStore';
 
 const RootRedirect: React.FC = () => {
@@ -83,6 +88,46 @@ export const router = createBrowserRouter([
         element: (
           <RoleGuard requiredRoles={['EMPLOYEE', 'HEAD_OF_HR']}>
             <EmployeeLearningPage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: 'performance',
+        element: (
+          <RoleGuard requiredRoles={['EMPLOYEE', 'HEAD_OF_HR']}>
+            <EmployeePerformancePage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: 'attendance',
+        element: (
+          <RoleGuard requiredRoles={['EMPLOYEE', 'HEAD_OF_HR']}>
+            <EmployeeAttendancePage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: 'leave',
+        element: (
+          <RoleGuard requiredRoles={['EMPLOYEE', 'HEAD_OF_HR']}>
+            <EmployeeLeavePage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: 'profile',
+        element: (
+          <RoleGuard requiredRoles={['EMPLOYEE', 'HEAD_OF_HR']}>
+            <EmployeeProfilePage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: 'notifications',
+        element: (
+          <RoleGuard requiredRoles={['EMPLOYEE', 'HEAD_OF_HR']}>
+            <EmployeeNotificationsPage />
           </RoleGuard>
         ),
       },

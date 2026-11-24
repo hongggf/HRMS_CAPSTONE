@@ -4,6 +4,7 @@ import { prisma } from '../config/db';
 import { createLeaveRequestSchema, updateRequestStatusSchema } from '../validators/attendanceValidator';
 import { logAudit } from '../services/auditService';
 import { notifyUser } from '../services/notificationService';
+import { ensureLeaveBalancesForEmployee } from './employeeController';
 
 export const createLeaveRequest = async (req: Request, res: Response) => {
   try {
@@ -59,6 +60,19 @@ export const createLeaveRequest = async (req: Request, res: Response) => {
     });
 
     await logAudit('LEAVE_REQUESTED', userId, { leaveRequestId: request.id });
+
+    // If submitted on behalf of employee (e.g. by HR), notify the employee
+    if (employee.userId && employee.userId !== userId) {
+      await notifyUser(
+        employee.userId,
+        'Leave Request Submitted',
+        `A leave request for ${leaveType.name} (${startDate.toISOString().slice(0, 10)} to ${endDate.toISOString().slice(0, 10)}) has been submitted on your behalf.`,
+        'INFO',
+        'LeaveRequest',
+        String(request.id),
+      );
+    }
+
     res.status(201).json(request);
   } catch (error: any) {
     res.status(400).json({ error: error.message });
@@ -97,7 +111,7 @@ export const approveLeaveRequest = async (req: Request, res: Response) => {
         await notifyUser(
           updated.employee.userId,
           `Leave ${status}`,
-          `Your leave request has been ${status.toLowerCase()}.`,
+          `Your leave request for ${updated.leaveType.name} (${updated.startDate.toISOString().slice(0, 10)} to ${updated.endDate.toISOString().slice(0, 10)}) has been ${status.toLowerCase()}${req.body.reason ? `: ${req.body.reason}` : '.'}`,
           status === 'REJECTED' ? 'ALERT' : 'INFO',
           'LeaveRequest',
           String(updated.id),
@@ -109,6 +123,12 @@ export const approveLeaveRequest = async (req: Request, res: Response) => {
     // Calculate days requested (diff in days + 1)
     const daysRequested =
       Math.ceil((leaveRequest.endDate.getTime() - leaveRequest.startDate.getTime()) / (1000 * 3600 * 24)) + 1;
+
+    // Ensure balance record exists
+    if (leaveRequest.leaveType.requiresBalance) {
+      const year = leaveRequest.startDate.getFullYear();
+      await ensureLeaveBalancesForEmployee(leaveRequest.employeeId, year);
+    }
 
     // Use transaction to ensure atomic balance deduction
     const result = await prisma.$transaction(async (tx) => {
@@ -151,8 +171,8 @@ export const approveLeaveRequest = async (req: Request, res: Response) => {
     if (uEmp?.userId) {
       await notifyUser(
         uEmp.userId,
-        'Leave APPROVED',
-        `Your leave request has been approved.`,
+        'Leave Approved',
+        `Your leave request for ${leaveRequest.leaveType.name} (${leaveRequest.startDate.toISOString().slice(0, 10)} to ${leaveRequest.endDate.toISOString().slice(0, 10)}) has been approved.`,
         'SUCCESS',
         'LeaveRequest',
         String(id),
@@ -202,11 +222,117 @@ export const getLeaveTypes = async (_req: Request, res: Response) => {
   }
 };
 
+export const createLeaveType = async (req: Request, res: Response) => {
+  try {
+    const { name, description, daysAllowed, isPaid, requiresBalance } = req.body;
+    if (!name || typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Leave type name is required' });
+    }
+
+    const existing = await prisma.leaveType.findUnique({
+      where: { name: name.trim() },
+    });
+    if (existing) {
+      return res.status(400).json({ error: 'A leave type with this name already exists' });
+    }
+
+    const leaveType = await prisma.leaveType.create({
+      data: {
+        name: name.trim(),
+        description: description && typeof description === 'string' ? description.trim() : null,
+        daysAllowed: typeof daysAllowed === 'number' ? Math.max(0, daysAllowed) : 0,
+        isPaid: isPaid !== undefined ? Boolean(isPaid) : true,
+        requiresBalance: requiresBalance !== undefined ? Boolean(requiresBalance) : true,
+      },
+    });
+
+    // Auto-provision initial leave balance for all active employees for current year
+    const activeEmployees = await prisma.employee.findMany({ select: { id: true } });
+    const currentYear = new Date().getFullYear();
+    for (const emp of activeEmployees) {
+      await prisma.leaveBalance.upsert({
+        where: {
+          employeeId_leaveTypeId_year: {
+            employeeId: emp.id,
+            leaveTypeId: leaveType.id,
+            year: currentYear,
+          },
+        },
+        update: {},
+        create: {
+          employeeId: emp.id,
+          leaveTypeId: leaveType.id,
+          year: currentYear,
+          balance: leaveType.daysAllowed,
+          used: 0,
+        },
+      });
+    }
+
+    const userId = (req as any).user?.id;
+    if (userId) {
+      await logAudit('LEAVE_TYPE_CREATED', userId, { leaveTypeId: leaveType.id, name: leaveType.name });
+    }
+
+    res.status(201).json(leaveType);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const updateLeaveType = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { name, description, daysAllowed, isPaid, requiresBalance } = req.body;
+
+    const existing = await prisma.leaveType.findUnique({
+      where: { id: parseInt(id) },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Leave type not found' });
+    }
+
+    if (name && typeof name === 'string' && name.trim() !== existing.name) {
+      const duplicate = await prisma.leaveType.findUnique({
+        where: { name: name.trim() },
+      });
+      if (duplicate) {
+        return res.status(400).json({ error: 'A leave type with this name already exists' });
+      }
+    }
+
+    const updated = await prisma.leaveType.update({
+      where: { id: parseInt(id) },
+      data: {
+        name: name && typeof name === 'string' ? name.trim() : existing.name,
+        description: description !== undefined ? (description?.trim() || null) : existing.description,
+        daysAllowed: typeof daysAllowed === 'number' ? Math.max(0, daysAllowed) : existing.daysAllowed,
+        isPaid: isPaid !== undefined ? Boolean(isPaid) : existing.isPaid,
+        requiresBalance: requiresBalance !== undefined ? Boolean(requiresBalance) : existing.requiresBalance,
+      },
+    });
+
+    const userId = (req as any).user?.id;
+    if (userId) {
+      await logAudit('LEAVE_TYPE_UPDATED', userId, { leaveTypeId: updated.id });
+    }
+
+    res.json(updated);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
 export const getLeaveBalances = async (req: Request, res: Response) => {
   try {
     const { employeeId, year } = req.query;
-    const where: any = {};
+    const targetYear = year ? parseInt(year as string) : new Date().getFullYear();
 
+    if (employeeId) {
+      await ensureLeaveBalancesForEmployee(parseInt(employeeId as string), targetYear);
+    }
+
+    const where: any = {};
     if (employeeId) where.employeeId = parseInt(employeeId as string);
     if (year) where.year = parseInt(year as string);
 
@@ -220,6 +346,44 @@ export const getLeaveBalances = async (req: Request, res: Response) => {
     });
 
     res.json(balances);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const cancelLeaveRequest = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const userId = (req as any).user!.id;
+    const authUser = (req as any).user;
+
+    const leaveRequest = await prisma.leaveRequest.findUnique({
+      where: { id: parseInt(id) },
+      include: { employee: true, leaveType: true },
+    });
+
+    if (!leaveRequest) {
+      return res.status(404).json({ error: 'Leave request not found' });
+    }
+
+    const isOwner = leaveRequest.employee?.userId === userId;
+    const hasHR = authUser.permissions?.includes('LEAVE_UPDATE');
+    if (!isOwner && !hasHR) {
+      return res.status(403).json({ error: 'Forbidden: Cannot cancel another employee leave request' });
+    }
+
+    if (leaveRequest.status !== 'SUBMITTED' && leaveRequest.status !== 'DRAFT') {
+      return res.status(400).json({ error: `Cannot cancel leave request in ${leaveRequest.status} status` });
+    }
+
+    const updated = await prisma.leaveRequest.update({
+      where: { id: parseInt(id) },
+      data: { status: RequestStatus.CANCELLED },
+      include: { employee: true, leaveType: true },
+    });
+
+    await logAudit('LEAVE_CANCELLED', userId, { leaveRequestId: id });
+    res.json({ success: true, data: updated });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

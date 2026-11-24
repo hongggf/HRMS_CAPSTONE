@@ -15,6 +15,8 @@ import {
   FolderOpenOutlined,
   AuditOutlined,
   ApiOutlined,
+  CalendarOutlined,
+  BellOutlined,
 } from '@ant-design/icons';
 import { RoleName } from '../types/api';
 
@@ -206,6 +208,20 @@ export const EMPLOYEE_NAVIGATION_CONFIG: NavigationItem[] = [
     description: 'Personalized employee self-service overview',
   },
   {
+    key: '/employee/attendance',
+    label: 'My Attendance',
+    icon: <ScheduleOutlined />,
+    roles: ['EMPLOYEE', 'HEAD_OF_HR'],
+    description: 'Clock in/out, view shifts, hours, and attendance logs',
+  },
+  {
+    key: '/employee/leave',
+    label: 'My Leave',
+    icon: <CalendarOutlined />,
+    roles: ['EMPLOYEE', 'HEAD_OF_HR'],
+    description: 'Leave balances, requests, and approval status tracker',
+  },
+  {
     key: '/employee/payslips',
     label: 'My Payslips',
     icon: <DollarOutlined />,
@@ -218,6 +234,27 @@ export const EMPLOYEE_NAVIGATION_CONFIG: NavigationItem[] = [
     icon: <ReadOutlined />,
     roles: ['EMPLOYEE', 'HEAD_OF_HR'],
     description: 'Professional development courses, schedules, and skills',
+  },
+  {
+    key: '/employee/performance',
+    label: 'My Performance',
+    icon: <RiseOutlined />,
+    roles: ['EMPLOYEE', 'HEAD_OF_HR'],
+    description: 'Current cycle, goals & KPIs, self-assessments, and review history',
+  },
+  {
+    key: '/employee/profile',
+    label: 'My Profile',
+    icon: <UserOutlined />,
+    roles: ['EMPLOYEE', 'HEAD_OF_HR'],
+    description: 'Employment records, contact information, and documents',
+  },
+  {
+    key: '/employee/notifications',
+    label: 'Notifications',
+    icon: <BellOutlined />,
+    roles: ['EMPLOYEE', 'HEAD_OF_HR'],
+    description: 'HRMS notifications, status updates, and alerts',
   },
 ];
 

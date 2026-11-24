@@ -9,6 +9,7 @@ import {
   generateTimesheetSchema,
 } from '../validators/attendanceValidator';
 import { logAudit } from '../services/auditService';
+import { notifyUser } from '../services/notificationService';
 
 export const createShift = async (req: Request, res: Response) => {
   try {
@@ -154,6 +155,16 @@ export const checkIn = async (req: Request, res: Response) => {
     });
 
     await logAudit('ATTENDANCE_CHECK_IN', userId, { attendanceId: attendance.id });
+    if (employee.userId && status === AttendanceStatus.LATE) {
+      await notifyUser(
+        employee.userId,
+        'Attendance Alert: Late Arrival',
+        `You checked in ${lateMinutes} minutes late for your scheduled shift on ${checkInDate.toISOString().split('T')[0]}.`,
+        'WARNING',
+        'Attendance',
+        String(attendance.id),
+      );
+    }
     res.status(201).json(attendance);
   } catch (error: any) {
     res.status(400).json({ error: error.message });

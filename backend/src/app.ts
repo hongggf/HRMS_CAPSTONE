@@ -39,7 +39,8 @@ app.use(cors({
     if (!origin || env.NODE_ENV !== 'production') {
       return callback(null, true);
     }
-    if (origin === env.CORS_ORIGIN) {
+    const allowed = env.CORS_ORIGIN.split(',').map((o: string) => o.trim());
+    if (allowed.includes(origin) || allowed.includes('*')) {
       return callback(null, true);
     }
     return callback(new Error('Blocked by CORS'));

@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { prisma } from '../config/db';
 import { logAudit } from '../services/auditService';
 import { notifyUser } from '../services/notificationService';
+import { getLinkedEmployeeForUser } from './employeeController';
 import { 
   createTrainingCategorySchema, 
   updateTrainingCategorySchema,
@@ -387,11 +388,18 @@ export const updateTrainingStatus = async (req: Request, res: Response) => {
 export const joinTraining = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const userId = (req as any).user!.id;
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+    const userId = authUser.id;
     const trainingId = parseInt(id, 10);
 
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) {
+      return res.status(400).json({ error: 'No employee record linked to your user account' });
+    }
+
     const employee = await prisma.employee.findUnique({
-      where: { userId },
+      where: { id: linkedEmp.id },
       include: { department: true }
     });
 
@@ -757,7 +765,8 @@ export const evaluateTraining = async (req: Request, res: Response) => {
 
     let effectiveEvaluatorId = data.evaluatorId;
     if (isEmployeeOnly) {
-      const myEmp = await prisma.employee.findUnique({ where: { userId } });
+      const authUser = (req as any).user;
+      const myEmp = await getLinkedEmployeeForUser(authUser);
       if (!myEmp) {
         return res.status(403).json({ error: 'No employee record linked to user' });
       }
@@ -885,11 +894,16 @@ export const updateSkill = async (req: Request, res: Response) => {
 
 export const getMyLearning = async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user?.id;
-    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) {
+      return res.status(404).json({ error: 'Employee record not found for authenticated user' });
+    }
 
     const employee = await prisma.employee.findUnique({
-      where: { userId },
+      where: { id: linkedEmp.id },
       include: { department: true }
     });
 
@@ -1079,10 +1093,11 @@ export const getMyLearning = async (req: Request, res: Response) => {
 
 export const submitEmployeeEvaluation = async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user?.id;
-    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+    const userId = authUser.id;
 
-    const employee = await prisma.employee.findUnique({ where: { userId } });
+    const employee = await getLinkedEmployeeForUser(authUser);
     if (!employee) {
       return res.status(404).json({ error: 'Employee record not found for authenticated user' });
     }
