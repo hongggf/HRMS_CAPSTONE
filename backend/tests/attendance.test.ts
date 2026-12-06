@@ -105,12 +105,21 @@ describe('Phase 6: Attendance & Leave Management Integration Tests', () => {
     expect(res.body.error).toContain('Duplicate check-in');
   });
 
-  it('check-out calculates working duration', async () => {
+  it('check-out calculates working duration minus breakDuration', async () => {
     const res = await request(app).post(`/api/v1/attendance/${attendanceId}/check-out`).set('Authorization', `Bearer ${hrToken}`).send({
-      time: '2026-10-06T17:00:00Z' // 8 hours = 480 mins
+      time: '2026-10-06T17:00:00Z' // 480 raw mins - 60 break = 420 mins
     });
     expect(res.status).toBe(200);
-    expect(res.body.workingMinutes).toBe(480);
+    expect(res.body.workingMinutes).toBe(420);
+  });
+
+  it('HR direct correction updates attendance and recalculates minutes', async () => {
+    const res = await request(app).put(`/api/v1/attendance/${attendanceId}`).set('Authorization', `Bearer ${hrToken}`).send({
+      checkOut: '2026-10-06T17:00:00Z',
+      reason: 'Confirmed exact check-out timestamp'
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.workingMinutes).toBe(420);
   });
 
   it('leave request creation', async () => {
@@ -118,33 +127,115 @@ describe('Phase 6: Attendance & Leave Management Integration Tests', () => {
       employeeId: empId,
       leaveTypeId: leaveTypeId,
       startDate: '2026-12-01T00:00:00Z',
-      endDate: '2026-12-05T00:00:00Z', // 5 days
+      endDate: '2026-12-05T00:00:00Z', // Tue-Sat => 4 working days
       reason: 'Vacation'
     });
     expect(res.status).toBe(201);
     leaveRequestId = res.body.id;
   });
 
-  it('leave approval validates and deducts balance', async () => {
+  it('leave approval validates working days, deducts balance, and marks attendance as LEAVE', async () => {
     const res = await request(app).put(`/api/v1/leave/${leaveRequestId}/status`).set('Authorization', `Bearer ${hrToken}`).send({
       status: 'APPROVED'
     });
     expect(res.status).toBe(200);
     
-    // check balance
+    // Dec 1-4 are 4 working days (Dec 5 is Saturday)
     const lb = await prisma.leaveBalance.findUnique({ where: { id: leaveBalanceId } });
-    expect(lb?.used).toBe(5);
+    expect(lb?.used).toBe(4);
+
+    const leaveAtt = await prisma.attendance.findUnique({
+      where: { employeeId_date: { employeeId: empId, date: new Date('2026-12-01T00:00:00Z') } }
+    });
+    expect(leaveAtt?.status).toBe(AttendanceStatus.LEAVE);
+  });
+
+  it('approving a leave via Tasks & Approvals also deducts balance and marks attendance LEAVE', async () => {
+    const taskLeaveRes = await request(app).post('/api/v1/leave').set('Authorization', `Bearer ${hrToken}`).send({
+      employeeId: empId,
+      leaveTypeId: leaveTypeId,
+      startDate: '2026-12-07T00:00:00Z',
+      endDate: '2026-12-08T00:00:00Z', // Mon-Tue = 2 working days
+      reason: 'Task approval test'
+    });
+    expect(taskLeaveRes.status).toBe(201);
+    const taskLeaveId = taskLeaveRes.body.id;
+
+    // Grant TASK_APPROVE or use HEAD_OF_HR role
+    const headRole = await prisma.role.upsert({
+      where: { name: 'HEAD_OF_HR' },
+      update: {},
+      create: { name: 'HEAD_OF_HR' },
+    });
+    const headUser = await prisma.user.create({
+      data: { email: 'head_task_att@test.local', password: 'hash', roles: { create: { roleId: headRole.id } } }
+    });
+    const headToken = generateToken(headUser.id, '15m');
+
+    const approveTaskRes = await request(app)
+      .post(`/api/v1/tasks/LEAVE/${taskLeaveId}/approve`)
+      .set('Authorization', `Bearer ${headToken}`);
+    expect(approveTaskRes.status).toBe(200);
+
+    const lbAfter = await prisma.leaveBalance.findUnique({ where: { id: leaveBalanceId } });
+    expect(lbAfter?.used).toBe(6); // 4 from earlier + 2 from task approval
+
+    const attDay = await prisma.attendance.findUnique({
+      where: { employeeId_date: { employeeId: empId, date: new Date('2026-12-07T00:00:00Z') } }
+    });
+    expect(attDay?.status).toBe(AttendanceStatus.LEAVE);
   });
 
   it('leave approval rejected if insufficient balance', async () => {
     const req2 = await prisma.leaveRequest.create({
-      data: { employeeId: empId, leaveTypeId: leaveTypeId, startDate: new Date('2026-12-10'), endDate: new Date('2026-12-30'), reason: 'Long', status: 'SUBMITTED' }
+      data: { employeeId: empId, leaveTypeId: leaveTypeId, startDate: new Date('2026-12-07T00:00:00Z'), endDate: new Date('2026-12-31T00:00:00Z'), reason: 'Long', status: 'SUBMITTED' } // 19 working days > 16 remaining
     });
     const res = await request(app).put(`/api/v1/leave/${req2.id}/status`).set('Authorization', `Bearer ${hrToken}`).send({
       status: 'APPROVED'
     });
     expect(res.status).toBe(400);
     expect(res.body.error).toContain('Leave balance insufficient');
+  });
+
+  it('holiday CRUD and employee self-service overtime work', async () => {
+    const holRes = await request(app).post('/api/v1/holidays').set('Authorization', `Bearer ${hrToken}`).send({
+      name: 'Christmas Day',
+      date: '2026-12-25T00:00:00Z'
+    });
+    expect(holRes.status).toBe(201);
+
+    const listHolRes = await request(app).get('/api/v1/holidays').set('Authorization', `Bearer ${hrToken}`);
+    expect(listHolRes.status).toBe(200);
+    expect(listHolRes.body.some((h: any) => h.name === 'Christmas Day')).toBe(true);
+
+    // Self-service employee (no OVERTIME_CREATE permission) can submit and view their own overtime
+    const empUser = await prisma.user.create({ data: { email: 'emp_self_ot@test.local', password: 'hash' } });
+    const empToken = generateToken(empUser.id, '15m');
+    const dept = await prisma.department.findFirst();
+    const pos = await prisma.position.findFirst();
+    await prisma.employee.create({
+      data: {
+        employeeId: 'EMP_OT_SELF',
+        firstName: 'Sam',
+        lastName: 'Worker',
+        email: 'emp_self_ot@test.local',
+        userId: empUser.id,
+        departmentId: dept!.id,
+        positionId: pos!.id,
+        status: 'ACTIVE'
+      }
+    });
+
+    const selfOtRes = await request(app).post('/api/v1/overtime').set('Authorization', `Bearer ${empToken}`).send({
+      date: '2026-10-15T00:00:00Z',
+      hours: 2.5,
+      reason: 'Self-service deployment'
+    });
+    expect(selfOtRes.status).toBe(201);
+
+    const myOtRes = await request(app).get('/api/v1/employees/me/overtime').set('Authorization', `Bearer ${empToken}`);
+    expect(myOtRes.status).toBe(200);
+    expect(myOtRes.body.length).toBe(1);
   });
 
   it('overtime approval', async () => {
@@ -163,7 +254,7 @@ describe('Phase 6: Attendance & Leave Management Integration Tests', () => {
     expect(res.status).toBe(200);
   });
 
-  it('timesheet calculation', async () => {
+  it('timesheet calculation and bulk generation', async () => {
     const res = await request(app).post('/api/v1/timesheets/generate').set('Authorization', `Bearer ${hrToken}`).send({
       employeeId: empId,
       startDate: '2026-10-01T00:00:00Z',
@@ -171,10 +262,17 @@ describe('Phase 6: Attendance & Leave Management Integration Tests', () => {
     });
     
     expect(res.status).toBe(200);
-    // 480 mins regular = 8 hours. Overtime = 2 hours. Total = 10 hours.
-    expect(res.body.regularHours).toBe(8);
+    // 420 mins regular = 7 hours. Overtime = 2 hours. Total = 9 hours.
+    expect(res.body.regularHours).toBe(7);
     expect(res.body.overtimeHours).toBe(2);
-    expect(res.body.totalHours).toBe(10);
+    expect(res.body.totalHours).toBe(9);
+
+    const bulkRes = await request(app).post('/api/v1/timesheets/generate').set('Authorization', `Bearer ${hrToken}`).send({
+      startDate: '2026-12-01T00:00:00Z',
+      endDate: '2026-12-31T00:00:00Z'
+    });
+    expect(bulkRes.status).toBe(200);
+    expect(bulkRes.body.count).toBeGreaterThanOrEqual(1);
   });
 
   it('duplicate check-out rejected', async () => {

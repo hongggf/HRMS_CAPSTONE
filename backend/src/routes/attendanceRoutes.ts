@@ -9,8 +9,12 @@ import {
   getEmployeeShifts,
   checkIn,
   checkOut,
+  updateAttendance,
   getAttendances,
   getTodayAttendance,
+  getHolidays,
+  createHoliday,
+  deleteHoliday,
   generateTimesheet,
   getTimesheets,
 } from '../controllers/attendanceController';
@@ -148,6 +152,38 @@ const allowLeaveReadOrSelf = async (req: any, res: any, next: any) => {
   next();
 };
 
+const allowOvertimeCreateOrSelf = async (req: any, res: any, next: any) => {
+  const user = req.user;
+  if (!user) return res.status(401).json({ error: 'Unauthorized' });
+  if (user.permissions.includes('OVERTIME_CREATE')) return next();
+
+  const linkedEmp = await getLinkedEmployeeForUser(user);
+  if (!linkedEmp) return res.status(403).json({ error: 'Forbidden: Insufficient permission' });
+
+  if (req.body.employeeId && req.body.employeeId !== linkedEmp.id) {
+    return res.status(403).json({ error: 'Forbidden: Cannot submit overtime for another employee' });
+  }
+  if (!req.body.employeeId) {
+    req.body.employeeId = linkedEmp.id;
+  }
+  next();
+};
+
+const allowOvertimeReadOrSelf = async (req: any, res: any, next: any) => {
+  const user = req.user;
+  if (!user) return res.status(401).json({ error: 'Unauthorized' });
+  const hasHR = user.permissions.some((p: string) =>
+    ['OVERTIME_CREATE', 'OVERTIME_UPDATE'].includes(p),
+  );
+  if (hasHR) return next();
+
+  const linkedEmp = await getLinkedEmployeeForUser(user);
+  if (!linkedEmp) return res.status(403).json({ error: 'Forbidden: Insufficient permission' });
+
+  req.query.employeeId = String(linkedEmp.id);
+  next();
+};
+
 // Shifts
 router.post(['/shifts', '/attendance/shifts'], requirePermission(['SHIFT_CREATE']), createShift);
 router.get(['/shifts', '/attendance/shifts'], requireAuth, getShifts);
@@ -160,8 +196,14 @@ router.post('/check-in', allowAttendanceCreateOrSelf, checkIn);
 router.post('/attendance/:id/check-out', allowAttendanceUpdateOrSelf, checkOut);
 router.post('/attendance/check-out', allowAttendanceUpdateOrSelf, checkOut);
 router.post('/check-out', allowAttendanceUpdateOrSelf, checkOut);
+router.put('/attendance/:id', requirePermission(['ATTENDANCE_UPDATE']), updateAttendance);
 router.get(['/attendance', '/attendance/records'], allowAttendanceReadOrSelf, getAttendances);
 router.get('/attendance/today/:employeeId', requireAuth, getTodayAttendance);
+
+// Holidays
+router.get(['/holidays', '/attendance/holidays'], requireAuth, getHolidays);
+router.post(['/holidays', '/attendance/holidays'], requirePermission(['SHIFT_CREATE', 'ATTENDANCE_CREATE']), createHoliday);
+router.delete(['/holidays/:id', '/attendance/holidays/:id'], requirePermission(['SHIFT_CREATE', 'ATTENDANCE_UPDATE']), deleteHoliday);
 
 // Leave
 router.post(['/leave', '/leaves', '/attendance/leave', '/attendance/leaves'], allowLeaveCreateOrSelf, createLeaveRequest);
@@ -176,8 +218,8 @@ router.put(['/leave/types/:id', '/leave-types/:id', '/attendance/leave/types/:id
 router.get(['/leave/balances', '/leaves/balances', '/attendance/leave/balances', '/attendance/leaves/balances'], allowLeaveReadOrSelf, getLeaveBalances);
 
 // Overtime
-router.post(['/overtime', '/attendance/overtime'], requirePermission(['OVERTIME_CREATE']), createOvertimeRequest);
-router.get(['/overtime', '/attendance/overtime'], requirePermission(['OVERTIME_CREATE', 'OVERTIME_UPDATE']), getOvertimeRequests);
+router.post(['/overtime', '/attendance/overtime'], allowOvertimeCreateOrSelf, createOvertimeRequest);
+router.get(['/overtime', '/attendance/overtime'], allowOvertimeReadOrSelf, getOvertimeRequests);
 router.put(['/overtime/:id/status', '/attendance/overtime/:id/status'], requirePermission(['OVERTIME_UPDATE']), approveOvertimeRequest);
 router.post(['/overtime/:id/approve', '/attendance/overtime/:id/approve'], requirePermission(['OVERTIME_UPDATE']), approveOvertimeRequest);
 

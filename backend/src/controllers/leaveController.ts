@@ -1,18 +1,25 @@
 import { Request, Response } from 'express';
-import { RequestStatus } from '@prisma/client';
+import { AttendanceStatus, RequestStatus } from '@prisma/client';
 import { prisma } from '../config/db';
 import { createLeaveRequestSchema, updateRequestStatusSchema } from '../validators/attendanceValidator';
 import { logAudit } from '../services/auditService';
 import { notifyUser } from '../services/notificationService';
+import { AppError } from '../utils/AppError';
 import { ensureLeaveBalancesForEmployee } from './employeeController';
+import {
+  normalizeUtcDate,
+  formatUtcDateKey,
+  parseWorkingDays,
+  getWorkingDatesInRange,
+} from '../utils/attendanceUtils';
 
 export const createLeaveRequest = async (req: Request, res: Response) => {
   try {
     const data = createLeaveRequestSchema.parse(req.body);
     const userId = (req as any).user!.id;
 
-    const startDate = new Date(data.startDate);
-    const endDate = new Date(data.endDate);
+    const startDate = normalizeUtcDate(data.startDate);
+    const endDate = normalizeUtcDate(data.endDate);
 
     if (endDate.getTime() < startDate.getTime()) {
       return res.status(400).json({ error: 'End date cannot be earlier than start date' });
@@ -79,108 +86,180 @@ export const createLeaveRequest = async (req: Request, res: Response) => {
   }
 };
 
+export const approveLeaveRequestById = async (id: number, userId: number) => {
+  const leaveRequest = await prisma.leaveRequest.findUnique({
+    where: { id },
+    include: { leaveType: true, employee: true },
+  });
+  if (!leaveRequest) throw new AppError('Leave request not found', 404);
+
+  // Enforce business rule: Never allow a user to approve their own request
+  if (leaveRequest.employee?.userId && leaveRequest.employee.userId === userId) {
+    throw new AppError('Cannot approve your own leave request', 403);
+  }
+
+  // Approval conflict
+  if (leaveRequest.status === 'APPROVED' || leaveRequest.status === 'REJECTED') {
+    throw new AppError(`Request has already been ${leaveRequest.status.toLowerCase()}`, 400);
+  }
+
+  // Calculate working days requested (excluding non-working weekdays & holidays)
+  const [empShift, holidays] = await Promise.all([
+    prisma.employeeShift.findUnique({
+      where: { employeeId: leaveRequest.employeeId },
+      include: { shift: true },
+    }),
+    prisma.holiday.findMany({
+      where: {
+        date: {
+          gte: normalizeUtcDate(leaveRequest.startDate),
+          lte: normalizeUtcDate(leaveRequest.endDate),
+        },
+      },
+    }),
+  ]);
+
+  const workingDaysSet = parseWorkingDays(empShift?.shift?.workingDays);
+  const holidayKeys = new Set(holidays.map((h) => formatUtcDateKey(h.date)));
+  const workingDates = getWorkingDatesInRange(
+    leaveRequest.startDate,
+    leaveRequest.endDate,
+    workingDaysSet,
+    holidayKeys,
+  );
+
+  const daysRequested = workingDates.length;
+  if (daysRequested === 0) {
+    throw new AppError('Selected leave range contains no scheduled working days', 400);
+  }
+
+  // Ensure balance record exists
+  if (leaveRequest.leaveType.requiresBalance) {
+    const year = leaveRequest.startDate.getUTCFullYear();
+    await ensureLeaveBalancesForEmployee(leaveRequest.employeeId, year);
+  }
+
+  // Use transaction to ensure atomic balance deduction and attendance LEAVE marking
+  const result = await prisma.$transaction(async (tx) => {
+    if (leaveRequest.leaveType.requiresBalance) {
+      const year = leaveRequest.startDate.getUTCFullYear();
+      const balanceRecord = await tx.leaveBalance.findUnique({
+        where: {
+          employeeId_leaveTypeId_year: {
+            employeeId: leaveRequest.employeeId,
+            leaveTypeId: leaveRequest.leaveTypeId,
+            year,
+          },
+        },
+      });
+
+      if (!balanceRecord) {
+        throw new AppError('No leave balance found for this year', 400);
+      }
+
+      const remaining = balanceRecord.balance - balanceRecord.used;
+      if (daysRequested > remaining) {
+        throw new AppError('Leave balance insufficient', 400);
+      }
+
+      await tx.leaveBalance.update({
+        where: { id: balanceRecord.id },
+        data: { used: balanceRecord.used + daysRequested },
+      });
+    }
+
+    // Mark Attendance rows as LEAVE for each working day (preserving any existing punch)
+    for (const workDate of workingDates) {
+      const existingAtt = await tx.attendance.findUnique({
+        where: {
+          employeeId_date: {
+            employeeId: leaveRequest.employeeId,
+            date: workDate,
+          },
+        },
+      });
+      if (!existingAtt) {
+        await tx.attendance.create({
+          data: {
+            employeeId: leaveRequest.employeeId,
+            date: workDate,
+            status: AttendanceStatus.LEAVE,
+            lateMinutes: 0,
+            earlyDeparture: 0,
+            workingMinutes: 0,
+          },
+        });
+      } else if (!existingAtt.checkIn) {
+        await tx.attendance.update({
+          where: { id: existingAtt.id },
+          data: { status: AttendanceStatus.LEAVE },
+        });
+      }
+    }
+
+    return await tx.leaveRequest.update({
+      where: { id },
+      data: { status: RequestStatus.APPROVED, approvedBy: userId },
+      include: { employee: true, leaveType: true, approver: true },
+    });
+  });
+
+  await logAudit('LEAVE_APPROVED', userId, { leaveRequestId: String(id) });
+  if (leaveRequest.employee?.userId) {
+    await notifyUser(
+      leaveRequest.employee.userId,
+      'Leave Approved',
+      `Your leave request for ${leaveRequest.leaveType.name} (${leaveRequest.startDate.toISOString().slice(0, 10)} to ${leaveRequest.endDate.toISOString().slice(0, 10)}) has been approved.`,
+      'SUCCESS',
+      'LeaveRequest',
+      String(id),
+    );
+  }
+  return result;
+};
+
 export const approveLeaveRequest = async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
+    const id = parseInt(req.params.id, 10);
     const { status } = updateRequestStatusSchema.parse(req.body);
     const userId = (req as any).user!.id;
 
+    if (status === 'APPROVED') {
+      const result = await approveLeaveRequestById(id, userId);
+      return res.json(result);
+    }
+
     const leaveRequest = await prisma.leaveRequest.findUnique({
-      where: { id: parseInt(id) },
+      where: { id },
       include: { leaveType: true, employee: true },
     });
     if (!leaveRequest) return res.status(404).json({ error: 'Not found' });
 
-    // Enforce business rule: Never allow a user to approve their own request
     if (leaveRequest.employee?.userId && leaveRequest.employee.userId === userId) {
       return res.status(403).json({ error: 'Cannot approve your own leave request' });
     }
-
-    // Approval conflict
     if (leaveRequest.status === 'APPROVED' || leaveRequest.status === 'REJECTED') {
       return res.status(400).json({ error: `Request has already been ${leaveRequest.status.toLowerCase()}` });
     }
 
-    if (status !== 'APPROVED') {
-      const updated = await prisma.leaveRequest.update({
-        where: { id: parseInt(id) },
-        data: { status: status as RequestStatus },
-        include: { employee: true, leaveType: true },
-      });
-      if (updated.employee?.userId) {
-        await notifyUser(
-          updated.employee.userId,
-          `Leave ${status}`,
-          `Your leave request for ${updated.leaveType.name} (${updated.startDate.toISOString().slice(0, 10)} to ${updated.endDate.toISOString().slice(0, 10)}) has been ${status.toLowerCase()}${req.body.reason ? `: ${req.body.reason}` : '.'}`,
-          status === 'REJECTED' ? 'ALERT' : 'INFO',
-          'LeaveRequest',
-          String(updated.id),
-        );
-      }
-      return res.json(updated);
-    }
-
-    // Calculate days requested (diff in days + 1)
-    const daysRequested =
-      Math.ceil((leaveRequest.endDate.getTime() - leaveRequest.startDate.getTime()) / (1000 * 3600 * 24)) + 1;
-
-    // Ensure balance record exists
-    if (leaveRequest.leaveType.requiresBalance) {
-      const year = leaveRequest.startDate.getFullYear();
-      await ensureLeaveBalancesForEmployee(leaveRequest.employeeId, year);
-    }
-
-    // Use transaction to ensure atomic balance deduction
-    const result = await prisma.$transaction(async (tx) => {
-      if (leaveRequest.leaveType.requiresBalance) {
-        const year = leaveRequest.startDate.getFullYear();
-        const balanceRecord = await tx.leaveBalance.findUnique({
-          where: {
-            employeeId_leaveTypeId_year: {
-              employeeId: leaveRequest.employeeId,
-              leaveTypeId: leaveRequest.leaveTypeId,
-              year,
-            },
-          },
-        });
-
-        if (!balanceRecord) {
-          throw new Error('No leave balance found for this year');
-        }
-
-        const remaining = balanceRecord.balance - balanceRecord.used;
-        if (daysRequested > remaining) {
-          throw new Error('Leave balance insufficient');
-        }
-
-        await tx.leaveBalance.update({
-          where: { id: balanceRecord.id },
-          data: { used: balanceRecord.used + daysRequested },
-        });
-      }
-
-      return await tx.leaveRequest.update({
-        where: { id: parseInt(id) },
-        data: { status: RequestStatus.APPROVED, approvedBy: userId },
-        include: { employee: true, leaveType: true, approver: true },
-      });
+    const updated = await prisma.leaveRequest.update({
+      where: { id },
+      data: { status: status as RequestStatus },
+      include: { employee: true, leaveType: true },
     });
-
-    await logAudit('LEAVE_APPROVED', userId, { leaveRequestId: id });
-    const uEmp = await prisma.employee.findUnique({ where: { id: leaveRequest.employeeId } });
-    if (uEmp?.userId) {
+    if (updated.employee?.userId) {
       await notifyUser(
-        uEmp.userId,
-        'Leave Approved',
-        `Your leave request for ${leaveRequest.leaveType.name} (${leaveRequest.startDate.toISOString().slice(0, 10)} to ${leaveRequest.endDate.toISOString().slice(0, 10)}) has been approved.`,
-        'SUCCESS',
+        updated.employee.userId,
+        `Leave ${status}`,
+        `Your leave request for ${updated.leaveType.name} (${updated.startDate.toISOString().slice(0, 10)} to ${updated.endDate.toISOString().slice(0, 10)}) has been ${status.toLowerCase()}${req.body.reason ? `: ${req.body.reason}` : '.'}`,
+        status === 'REJECTED' ? 'ALERT' : 'INFO',
         'LeaveRequest',
-        String(id),
+        String(updated.id),
       );
     }
-    res.json(result);
+    return res.json(updated);
   } catch (error: any) {
-    res.status(400).json({ error: error.message });
+    res.status(error?.statusCode || 400).json({ error: error.message });
   }
 };
 

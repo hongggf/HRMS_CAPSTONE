@@ -35,6 +35,8 @@ import {
   SafetyCertificateOutlined,
   ReloadOutlined,
   LockOutlined,
+  EyeOutlined,
+  DownloadOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
@@ -42,6 +44,10 @@ import dayjs from 'dayjs';
 import { employeeApi } from '../../api/employee';
 import { Employee, EmployeeDocument } from '../../types/employee';
 import { normalizeApiError } from '../../api/client';
+import {
+  DocumentPreviewModal,
+  useDocumentViewer,
+} from '../../components/common/DocumentPreviewModal';
 
 const { Title, Text } = Typography;
 
@@ -65,6 +71,14 @@ export const EmployeeProfilePage: React.FC = () => {
     queryKey: ['my-profile'],
     queryFn: employeeApi.getMyProfile,
   });
+
+  const {
+    loadingDocId,
+    previewDoc,
+    closePreview,
+    viewDocument: handleViewDocument,
+    downloadDocument: handleDownloadDocument,
+  } = useDocumentViewer(profile?.id);
 
   // 2. Mutation to update non-sensitive contact information
   const updateContactMutation = useMutation({
@@ -131,21 +145,22 @@ export const EmployeeProfilePage: React.FC = () => {
       dataIndex: 'fileName',
       key: 'fileName',
       render: (name: string, record: EmployeeDocument) => (
-        <a
-          href={(record as any).fileUrl || '#'}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ fontWeight: 500 }}
+        <Button
+          type="link"
+          style={{ padding: 0, fontWeight: 500 }}
+          onClick={() => handleViewDocument(record)}
+          loading={loadingDocId === record.id}
         >
           {name || 'View Document'}
-        </a>
+        </Button>
       ),
     },
     {
       title: 'Uploaded At',
       dataIndex: 'createdAt',
       key: 'createdAt',
-      render: (date: string) => dayjs(date).format('MMM DD, YYYY hh:mm A'),
+      render: (date: string, record: EmployeeDocument) =>
+        dayjs(record.uploadedAt || date).format('MMM DD, YYYY hh:mm A'),
     },
     {
       title: 'Status',
@@ -157,6 +172,30 @@ export const EmployeeProfilePage: React.FC = () => {
         ) : (
           <Tag color="default">{status || 'Pending Verification'}</Tag>
         ),
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      render: (_: any, record: EmployeeDocument) => (
+        <Space>
+          <Button
+            size="small"
+            icon={<EyeOutlined />}
+            loading={loadingDocId === record.id}
+            onClick={() => handleViewDocument(record)}
+          >
+            View
+          </Button>
+          <Button
+            size="small"
+            icon={<DownloadOutlined />}
+            loading={loadingDocId === record.id}
+            onClick={() => handleDownloadDocument(record)}
+          >
+            Download
+          </Button>
+        </Space>
+      ),
     },
   ];
 
@@ -486,6 +525,8 @@ export const EmployeeProfilePage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
+      {/* Document Preview Modal */}
+      <DocumentPreviewModal previewDoc={previewDoc} onClose={closePreview} />
     </div>
   );
 };

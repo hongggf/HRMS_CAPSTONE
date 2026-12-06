@@ -20,13 +20,27 @@ export const assignShiftSchema = z.object({
 
 export const checkInSchema = z.object({
   employeeId: z.number().int().positive('Valid employee ID is required'),
-  date: dateStringSchema,
-  time: dateStringSchema,
+  date: dateStringSchema.optional(),
+  time: dateStringSchema.optional(),
 });
 
 export const checkOutSchema = z.object({
-  time: dateStringSchema,
+  time: dateStringSchema.optional(),
   employeeId: z.number().int().positive().optional(),
+});
+
+export const updateAttendanceSchema = z.object({
+  checkIn: dateStringSchema.nullable().optional(),
+  checkOut: dateStringSchema.nullable().optional(),
+  status: z
+    .enum(['PRESENT', 'ABSENT', 'LATE', 'EARLY_LEAVE', 'LEAVE', 'HOLIDAY', 'WEEKEND'])
+    .optional(),
+  reason: z.string().min(3, 'Correction reason must be at least 3 characters'),
+});
+
+export const createHolidaySchema = z.object({
+  name: z.string().min(1, 'Holiday name is required'),
+  date: dateStringSchema,
 });
 
 export const createLeaveRequestSchema = z
@@ -55,7 +69,8 @@ export const createOvertimeRequestSchema = z.object({
 
 export const generateTimesheetSchema = z
   .object({
-    employeeId: z.number().int().positive('Valid employee ID is required'),
+    employeeId: z.number().int().positive('Valid employee ID is required').optional(),
+    employeeIds: z.array(z.number().int().positive()).optional(),
     startDate: dateStringSchema,
     endDate: dateStringSchema,
   })

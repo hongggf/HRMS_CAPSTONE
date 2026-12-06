@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AdminLayout } from '../components/layout/AdminLayout';
+import { EmployeeLayout } from '../components/layout/EmployeeLayout';
 import { UnderDevelopmentPage } from '../pages/common/UnderDevelopmentPage';
 import { useAuthStore } from '../store/useAuthStore';
 import { useTabStore } from '../store/useTabStore';
@@ -112,5 +113,63 @@ describe('Admin Shell, Layout, and UnderDevelopmentPage', () => {
     // Trigger reload
     useTabStore.getState().reloadCurrentTab();
     expect(useTabStore.getState().refreshKey).toBe(refreshKey + 1);
+  });
+
+  it('renders EmployeeLayout header with Employee Portal home tab and working controls', async () => {
+    useAuthStore.setState({
+      user: {
+        id: 2,
+        email: 'na@company.local',
+        roles: ['EMPLOYEE'],
+      },
+      isAuthenticated: true,
+      accessToken: 'test-token',
+      isInitializing: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/employee/attendance']}>
+          <Routes>
+            <Route path="/employee" element={<EmployeeLayout />}>
+              <Route path="dashboard" element={<div>Employee Dash</div>} />
+              <Route path="attendance" element={<div>Employee Attendance</div>} />
+              <Route path="profile" element={<div>Employee Profile Page</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText('HRMS ESS')).toBeInTheDocument();
+    expect(screen.getByText('EMPLOYEE')).toBeInTheDocument();
+    expect(screen.getByText('Employee Attendance')).toBeInTheDocument();
+    expect(screen.getByLabelText('Toggle Sidebar Navigation')).toBeInTheDocument();
+    expect(screen.getByLabelText('Toggle Theme')).toBeInTheDocument();
+    expect(screen.getByLabelText('Notification Center')).toBeInTheDocument();
+
+    // Clicking Theme toggle works
+    fireEvent.click(screen.getByLabelText('Toggle Theme'));
+    expect(useThemeStore.getState().mode).toBe('dark');
+
+    // Clicking User Profile Menu opens dropdown and navigates to /employee/profile
+    fireEvent.click(screen.getByLabelText('User Profile Menu'));
+    const profileItem = await screen.findByText('My Employee Profile');
+    fireEvent.click(profileItem);
+
+    await waitFor(() => {
+      expect(screen.getByText('Employee Profile Page')).toBeInTheDocument();
+    });
+
+    const { tabs } = useTabStore.getState();
+    expect(tabs.map((t) => t.key)).toEqual([
+      '/employee/dashboard',
+      '/employee/attendance',
+      '/employee/profile',
+    ]);
   });
 });

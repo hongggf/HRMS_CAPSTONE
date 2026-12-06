@@ -37,8 +37,9 @@ import duration from 'dayjs/plugin/duration';
 
 import { attendanceApi } from '../../api/attendance';
 import { employeeApi } from '../../api/employee';
-import { AttendanceRecord, EmployeeShift, AttendanceStatus } from '../../types/attendance';
+import { AttendanceRecord, EmployeeShift, AttendanceStatus, Timesheet } from '../../types/attendance';
 import { normalizeApiError } from '../../api/client';
+import { formatDateOnly } from '../../utils/dateUtils';
 
 dayjs.extend(duration);
 
@@ -85,32 +86,44 @@ export const EmployeeAttendancePage: React.FC = () => {
     enabled: !!profile?.id,
   });
 
-  // Determine current active shift
+  // 4. Fetch employee timesheets
+  const { data: myTimesheets = [] } = useQuery<Timesheet[]>({
+    queryKey: ['my-timesheets', profile?.id],
+    queryFn: () =>
+      attendanceApi.getMyTimesheets ? attendanceApi.getMyTimesheets() : Promise.resolve([]),
+    enabled: !!profile?.id,
+  });
+
+  // Determine current active shift (supports object or array from /employees/me/shifts)
   const currentShift = useMemo(() => {
-    if (!shifts || shifts.length === 0) return null;
-    return shifts[0].shift || null;
+    if (!shifts) return null;
+    if (Array.isArray(shifts)) {
+      return shifts.length > 0 ? shifts[0].shift || null : null;
+    }
+    return (shifts as EmployeeShift).shift || null;
   }, [shifts]);
 
-  // Today's attendance record (if any)
-  const todayStr = dayjs().format('YYYY-MM-DD');
+  // Today's attendance record in UTC (or any active unclosed punch)
+  const todayUtcStr = new Date().toISOString().split('T')[0];
   const todayRecord = useMemo(() => {
-    return attendances.find((a) => dayjs(a.date).format('YYYY-MM-DD') === todayStr);
-  }, [attendances, todayStr]);
+    return (
+      attendances.find((a) => formatDateOnly(a.date) === todayUtcStr) ||
+      attendances.find((a) => a.checkIn && !a.checkOut)
+    );
+  }, [attendances, todayUtcStr]);
 
-  // Check-In Mutation
+  // Check-In Mutation (server-timestamped)
   const checkInMutation = useMutation({
     mutationFn: async () => {
       if (!profile) throw new Error('Employee profile not loaded');
-      const now = new Date();
       return attendanceApi.checkIn({
         employeeId: profile.id,
-        date: dayjs(now).format('YYYY-MM-DD'),
-        time: now.toISOString(),
       });
     },
     onSuccess: () => {
       message.success('Check-in successful! Have a productive day.');
       queryClient.invalidateQueries({ queryKey: ['my-attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['employee-dashboard-summary'] });
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
     onError: (err: any) => {
@@ -118,19 +131,19 @@ export const EmployeeAttendancePage: React.FC = () => {
     },
   });
 
-  // Check-Out Mutation
+  // Check-Out Mutation (server-timestamped)
   const checkOutMutation = useMutation({
     mutationFn: async () => {
       if (!profile) throw new Error('Employee profile not loaded');
-      const now = new Date();
       return attendanceApi.checkOut(todayRecord?.id, {
         employeeId: profile.id,
-        time: now.toISOString(),
       });
     },
     onSuccess: (data) => {
       message.success(`Checked out successfully! Total working minutes: ${data.workingMinutes || 0}`);
       queryClient.invalidateQueries({ queryKey: ['my-attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['my-timesheets'] });
+      queryClient.invalidateQueries({ queryKey: ['employee-dashboard-summary'] });
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
     onError: (err: any) => {
@@ -251,11 +264,12 @@ export const EmployeeAttendancePage: React.FC = () => {
       },
     },
     {
-      title: 'Late / Missing',
+      title: 'Late / Notes',
       key: 'lateMinutes',
       render: (_: any, record: AttendanceRecord) => {
         const isLate = (record.lateMinutes && record.lateMinutes > 0) || record.status === 'LATE';
-        const isMissingOut = record.checkIn && !record.checkOut && dayjs(record.date).isBefore(dayjs(), 'day');
+        const isEarly = (record.earlyDeparture && record.earlyDeparture > 0) || record.status === 'EARLY_LEAVE';
+        const isMissingOut = record.checkIn && !record.checkOut && formatDateOnly(record.date) < todayUtcStr;
 
         return (
           <Space wrap direction="vertical" size={2}>
@@ -264,12 +278,17 @@ export const EmployeeAttendancePage: React.FC = () => {
                 Late by {record.lateMinutes || 0} min
               </Tag>
             )}
+            {isEarly && (
+              <Tag color="orange">
+                Early Leave {record.earlyDeparture || 0} min
+              </Tag>
+            )}
             {isMissingOut && (
               <Tag color="error">
                 Missing Check-Out
               </Tag>
             )}
-            {!isLate && !isMissingOut && <Text type="secondary">On Time</Text>}
+            {!isLate && !isEarly && !isMissingOut && <Text type="secondary">On Time</Text>}
           </Space>
         );
       },
@@ -541,6 +560,64 @@ export const EmployeeAttendancePage: React.FC = () => {
               />
             ),
           }}
+        />
+      </Card>
+
+      {/* My Timesheets Summary Card */}
+      <Card
+        title={
+          <Space>
+            <FieldTimeOutlined style={{ color: token.colorPrimary }} />
+            <span>My Timesheets</span>
+          </Space>
+        }
+        bordered={false}
+        style={{ marginTop: 24 }}
+      >
+        <Table
+          dataSource={myTimesheets}
+          rowKey="id"
+          pagination={{ pageSize: 6 }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="No timesheets generated for your account yet."
+              />
+            ),
+          }}
+          columns={[
+            {
+              title: 'Period',
+              key: 'period',
+              render: (_: any, ts: Timesheet) =>
+                `${formatDateOnly(ts.startDate)} – ${formatDateOnly(ts.endDate)}`,
+            },
+            {
+              title: 'Regular Hours',
+              dataIndex: 'regularHours',
+              key: 'regularHours',
+              render: (v: number) => `${v} hrs`,
+            },
+            {
+              title: 'Paid Leave Hours',
+              dataIndex: 'leaveHours',
+              key: 'leaveHours',
+              render: (v?: number) => `${v ?? 0} hrs`,
+            },
+            {
+              title: 'Overtime Hours',
+              dataIndex: 'overtimeHours',
+              key: 'overtimeHours',
+              render: (v: number) => <Tag color="orange">{v} hrs</Tag>,
+            },
+            {
+              title: 'Total Hours',
+              dataIndex: 'totalHours',
+              key: 'totalHours',
+              render: (v: number) => <Tag color="green">{v} hrs</Tag>,
+            },
+          ]}
         />
       </Card>
     </div>

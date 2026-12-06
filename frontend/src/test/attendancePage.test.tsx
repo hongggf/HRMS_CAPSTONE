@@ -225,6 +225,9 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
       mockOvertimeRequests,
     );
     vi.spyOn(attendanceApi, 'getTimesheets').mockResolvedValue(mockTimesheets);
+    vi.spyOn(attendanceApi, 'getHolidays').mockResolvedValue([
+      { id: 1, name: 'New Year', date: '2026-01-01T00:00:00.000Z' },
+    ]);
     vi.spyOn(attendanceApi, 'getAttendanceReport').mockResolvedValue(
       mockReportData,
     );
@@ -292,15 +295,8 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('renders Daily Records table with formatted timestamps, durations, and details action', async () => {
+  it('renders Attendance & Corrections table with formatted timestamps, durations, and details action', async () => {
     renderComponent();
-
-    await waitFor(() => {
-      expect(screen.getByText("Today's Punches")).toBeInTheDocument();
-    });
-
-    const recordsTab = screen.getByRole('tab', { name: /Daily Records/i });
-    fireEvent.click(recordsTab);
 
     await waitFor(() => {
       expect(screen.getByText('Alice Walker')).toBeInTheDocument();
@@ -311,40 +307,33 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
     });
   });
 
-  it('switches to Attendance Exceptions tab and highlights open punches & late arrivals', async () => {
+  it('filters Attendance Exceptions via segmented toggle and highlights open punches & late arrivals', async () => {
     renderComponent();
 
     await waitFor(() => {
-      expect(screen.getByText("Today's Punches")).toBeInTheDocument();
+      expect(screen.getByText('Alice Walker')).toBeInTheDocument();
     });
 
-    const exceptionsTab = screen.getByRole('tab', {
-      name: /Attendance Exceptions/i,
-    });
-    fireEvent.click(exceptionsTab);
+    const exceptionsToggle = screen.getByText(/Exceptions \(1\)/i);
+    fireEvent.click(exceptionsToggle);
 
     await waitFor(() => {
-      expect(
-        screen.getByText('Unresolved Attendance Exceptions'),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText('Missing Check-Out (Open Punch)'),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole('button', { name: /Submit Correction/i }),
-      ).toBeInTheDocument();
+      expect(screen.getByText('Bob Smith')).toBeInTheDocument();
+      expect(screen.queryByText('Alice Walker')).not.toBeInTheDocument();
+      expect(screen.getByText('Open (Unclosed)')).toBeInTheDocument();
     });
   });
 
-  it('opens Attendance Correction Modal with mandatory reason and original data preservation', async () => {
+  it('opens Attendance Correction Modal and saves direct HR edit', async () => {
+    const updateSpy = vi
+      .spyOn(attendanceApi, 'updateAttendance')
+      .mockResolvedValue({
+        ...mockAttendances[1],
+        checkOut: '2026-10-06T17:30:00.000Z',
+        workingMinutes: 420,
+      });
+
     renderComponent();
-
-    await waitFor(() => {
-      expect(screen.getByText("Today's Punches")).toBeInTheDocument();
-    });
-
-    const recordsTab = screen.getByRole('tab', { name: /Daily Records/i });
-    fireEvent.click(recordsTab);
 
     await waitFor(() => {
       expect(screen.getByText('Bob Smith')).toBeInTheDocument();
@@ -364,16 +353,36 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
         screen.getByText(/Mandatory Correction Reason & Justification/i),
       ).toBeInTheDocument();
     });
+
+    const reasonInput = screen.getByPlaceholderText(
+      /Employee forgot to clock out/i,
+    );
+    fireEvent.change(reasonInput, {
+      target: { value: 'Verified checkout time with team lead' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Correction/i }));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        2,
+        expect.objectContaining({
+          reason: 'Verified checkout time with team lead',
+        }),
+      );
+    });
   });
 
-  it('switches to Timesheets tab and displays server-calculated hours', async () => {
+  it('switches to Timesheets & Reports tab and displays server-calculated hours', async () => {
     renderComponent();
 
     await waitFor(() => {
       expect(screen.getByText("Today's Punches")).toBeInTheDocument();
     });
 
-    const timesheetTab = screen.getByRole('tab', { name: /Timesheets/i });
+    const timesheetTab = screen.getByRole('tab', {
+      name: /Timesheets & Reports/i,
+    });
     fireEvent.click(timesheetTab);
 
     await waitFor(() => {
@@ -403,7 +412,9 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
       expect(screen.getByText("Today's Punches")).toBeInTheDocument();
     });
 
-    const timesheetTab = screen.getByRole('tab', { name: /Timesheets/i });
+    const timesheetTab = screen.getByRole('tab', {
+      name: /Timesheets & Reports/i,
+    });
     fireEvent.click(timesheetTab);
 
     await waitFor(() => {
@@ -434,14 +445,14 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
     });
   });
 
-  it('switches to Shifts tab and lists shift templates & staff assignments', async () => {
+  it('switches to Shifts & Holidays tab and lists shift templates, staff assignments, and holidays', async () => {
     renderComponent();
 
     await waitFor(() => {
       expect(screen.getByText("Today's Punches")).toBeInTheDocument();
     });
 
-    const shiftsTab = screen.getByRole('tab', { name: /Shifts & Rostering/i });
+    const shiftsTab = screen.getByRole('tab', { name: /Shifts & Holidays/i });
     fireEvent.click(shiftsTab);
 
     await waitFor(() => {
@@ -451,6 +462,8 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
       expect(
         screen.getByText('Staff Shift Assignments (1)'),
       ).toBeInTheDocument();
+      expect(screen.getByText('Company Holidays (1)')).toBeInTheDocument();
+      expect(screen.getByText('New Year')).toBeInTheDocument();
     });
   });
 
@@ -472,7 +485,7 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
       expect(screen.getByText("Today's Punches")).toBeInTheDocument();
     });
 
-    const shiftsTab = screen.getByRole('tab', { name: /Shifts & Rostering/i });
+    const shiftsTab = screen.getByRole('tab', { name: /Shifts & Holidays/i });
     fireEvent.click(shiftsTab);
 
     await waitFor(() => {
@@ -500,7 +513,7 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
     });
   });
 
-  it('switches to Leave tab and approves a leave request', async () => {
+  it('switches to Leave & Overtime tab and approves a leave request', async () => {
     const updateLeaveSpy = vi
       .spyOn(attendanceApi, 'updateLeaveStatus')
       .mockResolvedValue({
@@ -523,7 +536,7 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
     });
 
     const leaveTab = screen.getByRole('tab', {
-      name: /Leave Reference & Approvals/i,
+      name: /Leave & Overtime/i,
     });
     fireEvent.click(leaveTab);
 
@@ -531,9 +544,9 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
       expect(screen.getByText('Family holiday')).toBeInTheDocument();
     });
 
-    // For request #10 (Alice), current user is HR (id 99), so Approve button is enabled
-    const approveBtn = screen.getByRole('button', { name: /Approve/i });
-    fireEvent.click(approveBtn);
+    // Request #10 (Alice) is first Approve button
+    const approveBtns = screen.getAllByRole('button', { name: /Approve/i });
+    fireEvent.click(approveBtns[0]);
 
     await waitFor(() => {
       expect(
@@ -551,13 +564,18 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
     });
   });
 
-  it('blocks self-approval when current logged-in user is the requester (leave)', async () => {
+  it('blocks self-approval when current logged-in user is the requester (leave & overtime)', async () => {
     useAuthStore.setState({
       user: {
         id: 101, // Alice's user id!
         email: 'alice@example.com',
         roles: ['HEAD_OF_HR', 'HR_ATTENDANCE'],
-        permissions: ['ATTENDANCE_CREATE', 'ATTENDANCE_UPDATE', 'LEAVE_UPDATE'],
+        permissions: [
+          'ATTENDANCE_CREATE',
+          'ATTENDANCE_UPDATE',
+          'LEAVE_UPDATE',
+          'OVERTIME_UPDATE',
+        ],
       },
       isAuthenticated: true,
     });
@@ -569,82 +587,39 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
     });
 
     const leaveTab = screen.getByRole('tab', {
-      name: /Leave Reference & Approvals/i,
+      name: /Leave & Overtime/i,
     });
     fireEvent.click(leaveTab);
 
     await waitFor(() => {
       expect(screen.getByText('Family holiday')).toBeInTheDocument();
-    });
-
-    // Alice is looking at her own leave request #10: self-approval blocked
-    expect(screen.getByText('Self-Approval Blocked')).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: /^Approve$/i }),
-    ).not.toBeInTheDocument();
-  });
-
-  it('blocks self-approval when current logged-in user is the requester (overtime)', async () => {
-    useAuthStore.setState({
-      user: {
-        id: 101, // Alice's user id!
-        email: 'alice@example.com',
-        roles: ['HEAD_OF_HR', 'HR_ATTENDANCE'],
-        permissions: ['OVERTIME_UPDATE'],
-      },
-      isAuthenticated: true,
-    });
-
-    renderComponent();
-
-    await waitFor(() => {
-      expect(screen.getByText("Today's Punches")).toBeInTheDocument();
-    });
-
-    const otTab = screen.getByRole('tab', { name: /Overtime Review/i });
-    fireEvent.click(otTab);
-
-    await waitFor(() => {
       expect(
         screen.getByText('Production deployment release'),
       ).toBeInTheDocument();
     });
 
-    // Alice's overtime request cannot be self-approved
-    expect(screen.getByText('Self-Approval Blocked')).toBeInTheDocument();
+    // Both Alice's leave & overtime requests cannot be self-approved
+    expect(screen.getAllByText('Self-Approval Blocked').length).toBe(2);
     expect(
       screen.queryByRole('button', { name: /^Approve$/i }),
     ).not.toBeInTheDocument();
   });
 
-  it('switches to Reports tab and displays aggregated metrics', async () => {
+  it('displays aggregated report metrics and audit trail in Timesheets & Reports tab', async () => {
     renderComponent();
 
     await waitFor(() => {
       expect(screen.getByText("Today's Punches")).toBeInTheDocument();
     });
 
-    const reportsTab = screen.getByRole('tab', { name: /Attendance Reports/i });
+    const reportsTab = screen.getByRole('tab', {
+      name: /Timesheets & Reports/i,
+    });
     fireEvent.click(reportsTab);
 
     await waitFor(() => {
       expect(screen.getByText('Total Approved Overtime')).toBeInTheDocument();
-      expect(screen.getByText('Attendance Categories')).toBeInTheDocument();
       expect(screen.getByText('Attendance by Status')).toBeInTheDocument();
-    });
-  });
-
-  it('switches to Audit History tab and renders audit trail logs', async () => {
-    renderComponent();
-
-    await waitFor(() => {
-      expect(screen.getByText("Today's Punches")).toBeInTheDocument();
-    });
-
-    const auditTab = screen.getByRole('tab', { name: /Audit History/i });
-    fireEvent.click(auditTab);
-
-    await waitFor(() => {
       expect(
         screen.getByText('System Audit Trail (Attendance Module)'),
       ).toBeInTheDocument();
@@ -654,13 +629,6 @@ describe('Real-World HR Attendance & Enterprise Governance Tests', () => {
 
   it('opens Attendance Detail Drawer and displays recorded punch details', async () => {
     renderComponent();
-
-    await waitFor(() => {
-      expect(screen.getByText("Today's Punches")).toBeInTheDocument();
-    });
-
-    const recordsTab = screen.getByRole('tab', { name: /Daily Records/i });
-    fireEvent.click(recordsTab);
 
     await waitFor(() => {
       const detailBtns = screen.getAllByRole('button', { name: /Details/i });

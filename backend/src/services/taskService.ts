@@ -3,6 +3,7 @@ import { AppError } from '../utils/AppError';
 import { logAudit } from './auditService';
 import { notifyUser, notifyRoles } from './notificationService';
 import { wsManager } from '../websocket';
+import { approveLeaveRequestById } from '../controllers/leaveController';
 
 export interface UnifiedTaskDTO {
   id: string; // Composite ID: "WORKFORCE_PLANNING-1"
@@ -949,27 +950,18 @@ export const approveUnifiedTask = async (
   }
 
   if (normType === 'LEAVE') {
-    const leave = await prisma.leaveRequest.findUnique({
-      where: { id },
-      include: { employee: true, leaveType: true },
-    });
-    if (!leave) throw new AppError('Leave request not found', 404);
-
-    const updated = await prisma.leaveRequest.update({
-      where: { id },
-      data: { status: 'APPROVED' as any, approvedBy: userId },
-    });
+    const updated = await approveLeaveRequestById(id, userId);
 
     await logAudit('TASK_APPROVED', userId, {
       taskId: id,
       taskType: 'LEAVE',
-      title: `Leave: ${leave.employee.firstName} ${leave.employee.lastName} (${leave.leaveType.name})`,
+      title: `Leave: ${updated.employee.firstName} ${updated.employee.lastName} (${updated.leaveType.name})`,
     });
 
     await notifyRoles(
       ['HR_ATTENDANCE'],
       '✅ Leave Request Approved',
-      `Leave request for ${leave.employee.firstName} ${leave.employee.lastName} approved by Head of HR.`,
+      `Leave request for ${updated.employee.firstName} ${updated.employee.lastName} approved by Head of HR.`,
       'SUCCESS',
       'TASK',
       `LEAVE-${id}`,

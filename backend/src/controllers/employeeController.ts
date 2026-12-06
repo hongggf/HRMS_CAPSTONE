@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import path from 'path';
 import { EmployeeStatus, OnboardingStatus, ApplicationStatus, PayrollPeriodStatus } from '@prisma/client';
 import { prisma } from '../config/db';
 import { createEmployeeSchema, updateEmployeeSchema } from '../validators/employeeValidator';
@@ -360,11 +361,11 @@ export const getEmployeeDashboardSummary = async (req: Request, res: Response) =
     const totalWorkingMinutes = monthlyAttendance.reduce((acc, curr) => acc + (curr.workingMinutes || 0), 0);
     const totalWorkingHours = Math.round((totalWorkingMinutes / 60) * 10) / 10;
 
-    // Today's attendance
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    // Today's attendance (UTC-aligned)
+    const now = new Date();
+    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
 
     const todayAttendance = await prisma.attendance.findFirst({
       where: {
@@ -533,6 +534,90 @@ export const uploadDocument = async (req: Request, res: Response) => {
     await logAudit('DOCUMENT_UPLOADED', userId, { employeeId: id, documentId: document.id });
 
     res.status(201).json(document);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+
+const streamEmployeeDocument = async (
+  employeeId: number,
+  docId: number,
+  asAttachment: boolean,
+  res: Response,
+) => {
+  const doc = await prisma.employeeDocument.findFirst({
+    where: { id: docId, employeeId },
+  });
+  if (!doc) {
+    return res.status(404).json({ error: 'Document not found' });
+  }
+
+  let stream;
+  try {
+    stream = storageService.getFileStream(doc.storageKey);
+  } catch {
+    return res.status(404).json({ error: 'Document file not found in storage' });
+  }
+
+  const ext = path.extname(doc.fileName || doc.storageKey).toLowerCase();
+  const contentType = MIME_BY_EXT[ext] || 'application/octet-stream';
+  const safeName = (doc.fileName || 'document').replace(/["\r\n]/g, '_');
+
+  res.setHeader('Content-Type', contentType);
+  res.setHeader(
+    'Content-Disposition',
+    `${asAttachment ? 'attachment' : 'inline'}; filename="${safeName}"`,
+  );
+
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.status(404).json({ error: 'Failed to read document file' });
+    }
+  });
+  stream.pipe(res);
+};
+
+export const getEmployeeDocument = async (req: Request, res: Response) => {
+  try {
+    const employeeId = parseInt(req.params.id, 10);
+    const docId = parseInt(req.params.docId, 10);
+    if (isNaN(employeeId) || isNaN(docId)) {
+      return res.status(400).json({ error: 'Invalid employee or document ID' });
+    }
+    const asAttachment = req.query.download === '1' || req.query.download === 'true';
+    await streamEmployeeDocument(employeeId, docId, asAttachment, res);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const getMyDocument = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    const docId = parseInt(req.params.docId, 10);
+    if (isNaN(docId)) return res.status(400).json({ error: 'Invalid document ID' });
+
+    const asAttachment = req.query.download === '1' || req.query.download === 'true';
+    await streamEmployeeDocument(linkedEmp.id, docId, asAttachment, res);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -809,6 +894,61 @@ export const cancelMyLeaveRequest = async (req: Request, res: Response) => {
     });
 
     await logAudit('LEAVE_CANCELLED', authUser.id, { leaveRequestId: id });
+    res.json({ success: true, data: updated });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const getMyOvertimeRequests = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    const requests = await prisma.overtimeRequest.findMany({
+      where: { employeeId: linkedEmp.id },
+      include: {
+        approver: {
+          select: { id: true, email: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json(requests);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const cancelMyOvertimeRequest = async (req: Request, res: Response) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const linkedEmp = await getLinkedEmployeeForUser(authUser);
+    if (!linkedEmp) return res.status(404).json({ error: 'Employee not found' });
+
+    const id = parseInt(req.params.id);
+    const overtimeRequest = await prisma.overtimeRequest.findUnique({ where: { id } });
+
+    if (!overtimeRequest) return res.status(404).json({ error: 'Overtime request not found' });
+    if (overtimeRequest.employeeId !== linkedEmp.id) {
+      return res.status(403).json({ error: 'Forbidden: Cannot cancel another employee overtime request' });
+    }
+
+    if (overtimeRequest.status !== 'SUBMITTED' && overtimeRequest.status !== 'DRAFT') {
+      return res.status(400).json({ error: `Cannot cancel overtime request in ${overtimeRequest.status} status` });
+    }
+
+    const updated = await prisma.overtimeRequest.update({
+      where: { id },
+      data: { status: 'CANCELLED' },
+    });
+
+    await logAudit('OVERTIME_CANCELLED', authUser.id, { overtimeRequestId: id });
     res.json({ success: true, data: updated });
   } catch (error: any) {
     res.status(500).json({ error: error.message });

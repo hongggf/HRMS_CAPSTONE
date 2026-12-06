@@ -1,0 +1,14 @@
+services:
+  # Optional Cloudflare Tunnel (Zero Trust Free) to expose the backend API & WebSocket
+  # Usage: CLOUDFLARE_TUNNEL_TOKEN=<token> CORS_ORIGIN=https://<your-app>.pages.dev docker compose -f docker-compose.yml -f docker-compose.cloudflare.yml up -d
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: hrms-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN is required}
+    depends_on:
+      - backend
+    networks:
+      - hrms-network

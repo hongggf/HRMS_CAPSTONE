@@ -4,6 +4,7 @@ import { prisma } from '../config/db';
 import { createOvertimeRequestSchema, updateRequestStatusSchema } from '../validators/attendanceValidator';
 import { logAudit } from '../services/auditService';
 import { notifyUser } from '../services/notificationService';
+import { normalizeUtcDate } from '../utils/attendanceUtils';
 
 export const createOvertimeRequest = async (req: Request, res: Response) => {
   try {
@@ -22,7 +23,7 @@ export const createOvertimeRequest = async (req: Request, res: Response) => {
     const request = await prisma.overtimeRequest.create({
       data: {
         employeeId: data.employeeId,
-        date: new Date(data.date),
+        date: normalizeUtcDate(data.date),
         hours: data.hours,
         reason: data.reason,
         status: RequestStatus.SUBMITTED,

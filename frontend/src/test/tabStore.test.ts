@@ -76,4 +76,27 @@ describe('useTabStore (TagsView)', () => {
     expect(tabs.map((t) => t.key)).toEqual(['/dashboard', '/employees']);
     expect(activeKey).toBe('/employees');
   });
+
+  it('supports switching homeTab to Employee Portal /employee/dashboard', () => {
+    useTabStore.getState().setHomeTab(
+      {
+        key: '/employee/dashboard',
+        label: 'Dashboard',
+        path: '/employee/dashboard',
+        closable: false,
+      },
+      '/employee/',
+    );
+    useTabStore.getState().addTab({
+      key: '/employee/attendance',
+      label: 'My Attendance',
+      path: '/employee/attendance',
+    });
+
+    expect(useTabStore.getState().tabs.map((t) => t.key)).toEqual([
+      '/employee/dashboard',
+      '/employee/attendance',
+    ]);
+    expect(useTabStore.getState().closeAll()).toBe('/employee/dashboard');
+  });
 });

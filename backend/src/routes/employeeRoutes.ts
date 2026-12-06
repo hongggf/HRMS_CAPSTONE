@@ -10,6 +10,8 @@ import {
   getEmployeeDashboardSummary,
   provisionAccount,
   uploadDocument,
+  getEmployeeDocument,
+  getMyDocument,
   completeOnboarding,
   activateEmployee,
   updateEmployeePosition,
@@ -20,6 +22,8 @@ import {
   getMyLeaveRequests,
   getMyLeaveBalances,
   cancelMyLeaveRequest,
+  getMyOvertimeRequests,
+  cancelMyOvertimeRequest,
   updateMyProfile,
 } from '../controllers/employeeController';
 import { getMyPayslips } from '../controllers/payrollController';
@@ -62,7 +66,17 @@ const allowDocumentUploadOrSelf = async (req: any, res: any, next: any) => {
   }
 
   // Enforce permitted employee document types
-  const allowedTypes = ['ID_CARD', 'PASSPORT', 'CERTIFICATE', 'RESUME', 'TAX_CARD', 'DEGREE', 'OTHER'];
+  const allowedTypes = [
+    'ID_CARD',
+    'PASSPORT',
+    'CERTIFICATE',
+    'RESUME',
+    'TAX_CARD',
+    'TAX_DOCUMENT',
+    'CONTRACT',
+    'DEGREE',
+    'OTHER',
+  ];
   if (req.body.documentType && !allowedTypes.includes(req.body.documentType)) {
     return res.status(400).json({ error: `Invalid document type. Allowed types: ${allowedTypes.join(', ')}` });
   }
@@ -86,6 +100,9 @@ router.get('/me/shifts', getMyShifts);
 router.get('/me/leaves', getMyLeaveRequests);
 router.get('/me/leaves/balances', getMyLeaveBalances);
 router.post('/me/leaves/:id/cancel', cancelMyLeaveRequest);
+router.get('/me/overtime', getMyOvertimeRequests);
+router.post('/me/overtime/:id/cancel', cancelMyOvertimeRequest);
+router.get('/me/documents/:docId', getMyDocument);
 router.put('/me/profile', updateMyProfile);
 
 router.post('/', requirePermission(['EMPLOYEE_CREATE']), createEmployee);
@@ -98,6 +115,7 @@ router.post('/:id/provision-account', requirePermission(['EMPLOYEE_ACTIVATE']), 
 
 router.get('/:id', allowEmployeeReadOrSelf, getEmployeeById);
 
+router.get('/:id/documents/:docId', allowEmployeeReadOrSelf, getEmployeeDocument);
 router.post('/:id/documents', upload.single('file'), allowDocumentUploadOrSelf, uploadDocument);
 
 router.post('/:id/onboarding/complete', requirePermission(['EMPLOYEE_UPDATE']), completeOnboarding);

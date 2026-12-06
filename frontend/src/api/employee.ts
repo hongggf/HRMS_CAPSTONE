@@ -125,6 +125,21 @@ export const employeeApi = {
     return data as EmployeeDashboardSummary;
   },
 
+  fetchDocumentBlob: async (
+    employeeId: number,
+    docId: number,
+    download = false,
+  ): Promise<Blob> => {
+    const res = await apiClient.get(
+      `/employees/${employeeId}/documents/${docId}`,
+      {
+        responseType: 'blob',
+        params: download ? { download: 1 } : undefined,
+      },
+    );
+    return res.data as Blob;
+  },
+
   provisionAccount: async (
     id: number,
   ): Promise<{

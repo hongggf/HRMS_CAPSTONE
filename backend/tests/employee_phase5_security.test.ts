@@ -529,4 +529,40 @@ describe('Phase 5: Employee Self-Service Attendance, Leave, Profile & Security T
       expect(unreadRes.status).toBe(200);
     });
   });
+
+  describe('My Documents: Upload, View & Scope Isolation', () => {
+    it('allows Alice to upload and view her own document, and blocks Bob (403 Forbidden)', async () => {
+      const uploadRes = await request(app)
+        .post(`/api/v1/employees/${employeeAId}/documents`)
+        .set('Authorization', `Bearer ${employeeAToken}`)
+        .field('documentType', 'CERTIFICATE')
+        .attach('file', Buffer.from('%PDF-1.4 mock content'), 'cert.pdf');
+
+      expect(uploadRes.status).toBe(201);
+      const docId = uploadRes.body.id;
+
+      // Alice views via /:id/documents/:docId
+      const viewRes = await request(app)
+        .get(`/api/v1/employees/${employeeAId}/documents/${docId}`)
+        .set('Authorization', `Bearer ${employeeAToken}`);
+
+      expect(viewRes.status).toBe(200);
+      expect(viewRes.headers['content-type']).toContain('application/pdf');
+      expect(viewRes.headers['content-disposition']).toContain('inline');
+
+      // Alice views via /me/documents/:docId
+      const myDocRes = await request(app)
+        .get(`/api/v1/employees/me/documents/${docId}`)
+        .set('Authorization', `Bearer ${employeeAToken}`);
+
+      expect(myDocRes.status).toBe(200);
+
+      // SECURITY IDOR: Bob CANNOT view Alice's document
+      const idorRes = await request(app)
+        .get(`/api/v1/employees/${employeeAId}/documents/${docId}`)
+        .set('Authorization', `Bearer ${employeeBToken}`);
+
+      expect(idorRes.status).toBe(403);
+    });
+  });
 });

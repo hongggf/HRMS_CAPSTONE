@@ -7,9 +7,20 @@ import {
   createShiftSchema,
   assignShiftSchema,
   generateTimesheetSchema,
+  updateAttendanceSchema,
+  createHolidaySchema,
 } from '../validators/attendanceValidator';
 import { logAudit } from '../services/auditService';
 import { notifyUser } from '../services/notificationService';
+import {
+  normalizeUtcDate,
+  formatUtcDateKey,
+  parseWorkingDays,
+  getShiftScheduledDailyHours,
+  computeCheckInMetrics,
+  computeCheckOutMetrics,
+  getWorkingDatesInRange,
+} from '../utils/attendanceUtils';
 
 export const createShift = async (req: Request, res: Response) => {
   try {
@@ -107,59 +118,65 @@ export const checkIn = async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Employee not found' });
     }
 
-    // Check if already checked in
-    const checkInDate = new Date(data.date);
+    const now = new Date();
+    const checkInTime = data.time ? new Date(data.time) : now;
+    const checkInDate = normalizeUtcDate(data.date || checkInTime);
+
+    // Check if already checked in for this date
     const existing = await prisma.attendance.findUnique({
       where: { employeeId_date: { employeeId: data.employeeId, date: checkInDate } },
     });
 
-    if (existing) {
+    if (existing && existing.checkIn) {
       return res.status(400).json({ error: 'Duplicate check-in for the same date is not allowed' });
     }
 
-    const checkInTime = new Date(data.time);
-    let lateMinutes = 0;
-    let status: AttendanceStatus = AttendanceStatus.PRESENT;
+    const [empShift, holiday] = await Promise.all([
+      prisma.employeeShift.findUnique({
+        where: { employeeId: data.employeeId },
+        include: { shift: true },
+      }),
+      prisma.holiday.findUnique({ where: { date: checkInDate } }),
+    ]);
 
-    // Check shift schedule if assigned
-    const empShift = await prisma.employeeShift.findUnique({
-      where: { employeeId: data.employeeId },
-      include: { shift: true },
-    });
+    const { lateMinutes, status } = computeCheckInMetrics(
+      checkInTime,
+      checkInDate,
+      empShift?.shift,
+      Boolean(holiday),
+    );
 
-    if (empShift?.shift) {
-      const [shiftHour, shiftMinute] = empShift.shift.startTime.split(':').map(Number);
-      const expectedTime = new Date(checkInDate);
-      expectedTime.setUTCHours(shiftHour, shiftMinute, 0, 0);
-
-      const diffMs = checkInTime.getTime() - expectedTime.getTime();
-      if (diffMs > 0) {
-        lateMinutes = Math.floor(diffMs / 60000);
-        if (lateMinutes > 15) {
-          status = AttendanceStatus.LATE;
-        }
-      }
-    }
-
-    const attendance = await prisma.attendance.create({
-      data: {
-        employeeId: data.employeeId,
-        date: checkInDate,
-        checkIn: checkInTime,
-        status,
-        lateMinutes,
-      },
-      include: {
-        employee: { include: { department: true, position: true } },
-      },
-    });
+    const attendance = existing
+      ? await prisma.attendance.update({
+          where: { id: existing.id },
+          data: {
+            checkIn: checkInTime,
+            status,
+            lateMinutes,
+          },
+          include: {
+            employee: { include: { department: true, position: true } },
+          },
+        })
+      : await prisma.attendance.create({
+          data: {
+            employeeId: data.employeeId,
+            date: checkInDate,
+            checkIn: checkInTime,
+            status,
+            lateMinutes,
+          },
+          include: {
+            employee: { include: { department: true, position: true } },
+          },
+        });
 
     await logAudit('ATTENDANCE_CHECK_IN', userId, { attendanceId: attendance.id });
     if (employee.userId && status === AttendanceStatus.LATE) {
       await notifyUser(
         employee.userId,
         'Attendance Alert: Late Arrival',
-        `You checked in ${lateMinutes} minutes late for your scheduled shift on ${checkInDate.toISOString().split('T')[0]}.`,
+        `You checked in ${lateMinutes} minutes late for your scheduled shift on ${formatUtcDateKey(checkInDate)}.`,
         'WARNING',
         'Attendance',
         String(attendance.id),
@@ -174,13 +191,14 @@ export const checkIn = async (req: Request, res: Response) => {
 export const checkOut = async (req: Request, res: Response) => {
   try {
     let attendanceId = req.params.id ? parseInt(req.params.id) : null;
-    const data = checkOutSchema.parse(req.body);
+    const data = checkOutSchema.parse(req.body || {});
     const userId = (req as any).user?.id || null;
 
     if (!attendanceId && data.employeeId) {
       const active = await prisma.attendance.findFirst({
         where: {
           employeeId: data.employeeId,
+          checkIn: { not: null },
           checkOut: null,
         },
         orderBy: { checkIn: 'desc' },
@@ -200,22 +218,41 @@ export const checkOut = async (req: Request, res: Response) => {
       include: { employee: true },
     });
     if (!attendance) return res.status(404).json({ error: 'Attendance record not found' });
+    if (!attendance.checkIn) return res.status(400).json({ error: 'Cannot check out without a check-in' });
     if (attendance.checkOut) return res.status(400).json({ error: 'Already checked out' });
 
-    const checkInTime = new Date(attendance.checkIn!);
-    const checkOutTime = new Date(data.time);
+    const checkInTime = new Date(attendance.checkIn);
+    const checkOutTime = data.time ? new Date(data.time) : new Date();
 
     if (checkOutTime.getTime() < checkInTime.getTime()) {
       return res.status(400).json({ error: 'Check-out time cannot be earlier than check-in time' });
     }
 
-    const workingMinutes = Math.floor((checkOutTime.getTime() - checkInTime.getTime()) / 60000);
+    const attendanceDate = normalizeUtcDate(attendance.date);
+    const [empShift, holiday] = await Promise.all([
+      prisma.employeeShift.findUnique({
+        where: { employeeId: attendance.employeeId },
+        include: { shift: true },
+      }),
+      prisma.holiday.findUnique({ where: { date: attendanceDate } }),
+    ]);
+
+    const { workingMinutes, earlyDeparture, status } = computeCheckOutMetrics(
+      checkInTime,
+      checkOutTime,
+      attendanceDate,
+      attendance.status,
+      empShift?.shift,
+      Boolean(holiday),
+    );
 
     const updated = await prisma.attendance.update({
       where: { id: attendanceId },
       data: {
         checkOut: checkOutTime,
         workingMinutes,
+        earlyDeparture,
+        status,
       },
       include: {
         employee: { include: { department: true, position: true } },
@@ -223,6 +260,115 @@ export const checkOut = async (req: Request, res: Response) => {
     });
 
     await logAudit('ATTENDANCE_CHECK_OUT', userId, { attendanceId: updated.id });
+    res.json(updated);
+  } catch (error: any) {
+    res.status(400).json({ error: error.message });
+  }
+};
+
+export const updateAttendance = async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ error: 'Invalid attendance ID' });
+
+    const data = updateAttendanceSchema.parse(req.body);
+    const userId = (req as any).user?.id || null;
+
+    const existing = await prisma.attendance.findUnique({
+      where: { id },
+      include: { employee: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Attendance record not found' });
+    }
+
+    const nextCheckIn =
+      data.checkIn !== undefined ? (data.checkIn ? new Date(data.checkIn) : null) : existing.checkIn;
+    const nextCheckOut =
+      data.checkOut !== undefined ? (data.checkOut ? new Date(data.checkOut) : null) : existing.checkOut;
+
+    if (nextCheckIn && nextCheckOut && nextCheckOut.getTime() < nextCheckIn.getTime()) {
+      return res.status(400).json({ error: 'Check-out time cannot be earlier than check-in time' });
+    }
+
+    const attendanceDate = normalizeUtcDate(existing.date);
+    const [empShift, holiday] = await Promise.all([
+      prisma.employeeShift.findUnique({
+        where: { employeeId: existing.employeeId },
+        include: { shift: true },
+      }),
+      prisma.holiday.findUnique({ where: { date: attendanceDate } }),
+    ]);
+
+    let lateMinutes = 0;
+    let earlyDeparture = 0;
+    let workingMinutes = 0;
+    let computedStatus: AttendanceStatus = data.status
+      ? (data.status as AttendanceStatus)
+      : existing.status;
+
+    if (nextCheckIn) {
+      const inMetrics = computeCheckInMetrics(
+        nextCheckIn,
+        attendanceDate,
+        empShift?.shift,
+        Boolean(holiday),
+      );
+      lateMinutes = inMetrics.lateMinutes;
+      if (!data.status) {
+        computedStatus = inMetrics.status;
+      }
+
+      if (nextCheckOut) {
+        const outMetrics = computeCheckOutMetrics(
+          nextCheckIn,
+          nextCheckOut,
+          attendanceDate,
+          computedStatus,
+          empShift?.shift,
+          Boolean(holiday),
+        );
+        workingMinutes = outMetrics.workingMinutes;
+        earlyDeparture = outMetrics.earlyDeparture;
+        if (!data.status) {
+          computedStatus = outMetrics.status;
+        }
+      }
+    }
+
+    const updated = await prisma.attendance.update({
+      where: { id },
+      data: {
+        checkIn: nextCheckIn,
+        checkOut: nextCheckOut,
+        status: computedStatus,
+        lateMinutes,
+        earlyDeparture,
+        workingMinutes,
+      },
+      include: {
+        employee: { include: { department: true, position: true } },
+      },
+    });
+
+    await logAudit('ATTENDANCE_CORRECTED', userId, {
+      attendanceId: id,
+      employeeId: existing.employeeId,
+      reason: data.reason,
+      before: {
+        checkIn: existing.checkIn,
+        checkOut: existing.checkOut,
+        status: existing.status,
+        workingMinutes: existing.workingMinutes,
+      },
+      after: {
+        checkIn: updated.checkIn,
+        checkOut: updated.checkOut,
+        status: updated.status,
+        workingMinutes: updated.workingMinutes,
+      },
+    });
+
     res.json(updated);
   } catch (error: any) {
     res.status(400).json({ error: error.message });
@@ -266,16 +412,27 @@ export const getTodayAttendance = async (req: Request, res: Response) => {
     const employeeId = parseInt(rawId);
     if (!employeeId) return res.status(400).json({ error: 'Employee ID is required' });
 
-    // Look for latest punch today or unclosed punch
-    const record = await prisma.attendance.findFirst({
-      where: {
-        employeeId,
-      },
-      orderBy: { date: 'desc' },
-      include: {
-        employee: { include: { department: true, position: true } },
-      },
-    });
+    const todayUtc = normalizeUtcDate();
+
+    // Look for today's UTC record first, or any active unclosed punch
+    const record =
+      (await prisma.attendance.findUnique({
+        where: { employeeId_date: { employeeId, date: todayUtc } },
+        include: {
+          employee: { include: { department: true, position: true } },
+        },
+      })) ||
+      (await prisma.attendance.findFirst({
+        where: {
+          employeeId,
+          checkIn: { not: null },
+          checkOut: null,
+        },
+        orderBy: { checkIn: 'desc' },
+        include: {
+          employee: { include: { department: true, position: true } },
+        },
+      }));
 
     res.json(record || null);
   } catch (error: any) {
@@ -283,70 +440,198 @@ export const getTodayAttendance = async (req: Request, res: Response) => {
   }
 };
 
+export const getHolidays = async (_req: Request, res: Response) => {
+  try {
+    const holidays = await prisma.holiday.findMany({
+      orderBy: { date: 'asc' },
+    });
+    res.json(holidays);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const createHoliday = async (req: Request, res: Response) => {
+  try {
+    const data = createHolidaySchema.parse(req.body);
+    const userId = (req as any).user?.id || null;
+    const holidayDate = normalizeUtcDate(data.date);
+
+    const existing = await prisma.holiday.findUnique({ where: { date: holidayDate } });
+    if (existing) {
+      return res.status(400).json({ error: 'A holiday already exists on this date' });
+    }
+
+    const holiday = await prisma.holiday.create({
+      data: {
+        name: data.name.trim(),
+        date: holidayDate,
+      },
+    });
+
+    await logAudit('ATTENDANCE_HOLIDAY_CREATED', userId, { holidayId: holiday.id, name: holiday.name });
+    res.status(201).json(holiday);
+  } catch (error: any) {
+    res.status(400).json({ error: error.message });
+  }
+};
+
+export const deleteHoliday = async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ error: 'Invalid holiday ID' });
+
+    const userId = (req as any).user?.id || null;
+    const existing = await prisma.holiday.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: 'Holiday not found' });
+
+    await prisma.holiday.delete({ where: { id } });
+    await logAudit('ATTENDANCE_HOLIDAY_DELETED', userId, { holidayId: id, name: existing.name });
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message });
+  }
+};
+
+const computeAndUpsertTimesheet = async (
+  employeeId: number,
+  startDate: Date,
+  endDate: Date,
+  holidayKeys: Set<string>,
+) => {
+  const [attendances, overtimes, approvedLeaves, empShift] = await Promise.all([
+    prisma.attendance.findMany({
+      where: {
+        employeeId,
+        date: { gte: startDate, lte: endDate },
+        checkOut: { not: null },
+      },
+    }),
+    prisma.overtimeRequest.findMany({
+      where: {
+        employeeId,
+        status: 'APPROVED',
+        date: { gte: startDate, lte: endDate },
+      },
+    }),
+    prisma.leaveRequest.findMany({
+      where: {
+        employeeId,
+        status: 'APPROVED',
+        startDate: { lte: endDate },
+        endDate: { gte: startDate },
+        leaveType: { isPaid: true },
+      },
+      include: { leaveType: true },
+    }),
+    prisma.employeeShift.findUnique({
+      where: { employeeId },
+      include: { shift: true },
+    }),
+  ]);
+
+  const totalWorkingMinutes = attendances.reduce((acc, a) => acc + a.workingMinutes, 0);
+  const regularHours = Math.round((totalWorkingMinutes / 60) * 100) / 100;
+  const overtimeHours = Math.round(overtimes.reduce((acc, o) => acc + o.hours, 0) * 100) / 100;
+
+  const workingDaysSet = parseWorkingDays(empShift?.shift?.workingDays);
+  const dailyHours = getShiftScheduledDailyHours(empShift?.shift);
+  const paidLeaveDateKeys = new Set<string>();
+
+  for (const lr of approvedLeaves) {
+    const clippedStart = lr.startDate.getTime() > startDate.getTime() ? lr.startDate : startDate;
+    const clippedEnd = lr.endDate.getTime() < endDate.getTime() ? lr.endDate : endDate;
+    const dates = getWorkingDatesInRange(clippedStart, clippedEnd, workingDaysSet, holidayKeys);
+    for (const d of dates) {
+      paidLeaveDateKeys.add(formatUtcDateKey(d));
+    }
+  }
+
+  const leaveHours = Math.round(paidLeaveDateKeys.size * dailyHours * 100) / 100;
+  const totalHours = Math.round((regularHours + overtimeHours + leaveHours) * 100) / 100;
+
+  return prisma.timesheet.upsert({
+    where: {
+      employeeId_startDate_endDate: {
+        employeeId,
+        startDate,
+        endDate,
+      },
+    },
+    update: {
+      regularHours,
+      overtimeHours,
+      leaveHours,
+      totalHours,
+    },
+    create: {
+      employeeId,
+      startDate,
+      endDate,
+      regularHours,
+      overtimeHours,
+      leaveHours,
+      totalHours,
+    },
+    include: {
+      employee: { include: { department: true, position: true } },
+    },
+  });
+};
+
 export const generateTimesheet = async (req: Request, res: Response) => {
   try {
     const data = generateTimesheetSchema.parse(req.body);
     const userId = (req as any).user!.id;
 
-    const startDate = new Date(data.startDate);
-    const endDate = new Date(data.endDate);
+    const startDate = normalizeUtcDate(data.startDate);
+    const endDate = normalizeUtcDate(data.endDate);
 
     if (endDate.getTime() < startDate.getTime()) {
       return res.status(400).json({ error: 'End date cannot be earlier than start date' });
     }
 
-    // Fetch attendances in period
-    const attendances = await prisma.attendance.findMany({
-      where: {
-        employeeId: data.employeeId,
-        date: { gte: startDate, lte: endDate },
-        checkOut: { not: null },
-      },
+    const holidays = await prisma.holiday.findMany({
+      where: { date: { gte: startDate, lte: endDate } },
+    });
+    const holidayKeys = new Set(holidays.map((h) => formatUtcDateKey(h.date)));
+
+    // Single-employee mode (preserves direct Timesheet response shape)
+    if (data.employeeId) {
+      const timesheet = await computeAndUpsertTimesheet(
+        data.employeeId,
+        startDate,
+        endDate,
+        holidayKeys,
+      );
+      await logAudit('TIMESHEET_GENERATED', userId, { timesheetId: timesheet.id });
+      return res.json(timesheet);
+    }
+
+    // Bulk mode: specified employeeIds or all ACTIVE employees
+    const targetEmployees = data.employeeIds?.length
+      ? await prisma.employee.findMany({
+          where: { id: { in: data.employeeIds } },
+          select: { id: true },
+        })
+      : await prisma.employee.findMany({
+          where: { status: 'ACTIVE' },
+          select: { id: true },
+        });
+
+    const timesheets = [];
+    for (const emp of targetEmployees) {
+      const ts = await computeAndUpsertTimesheet(emp.id, startDate, endDate, holidayKeys);
+      timesheets.push(ts);
+    }
+
+    await logAudit('TIMESHEET_BULK_GENERATED', userId, {
+      count: timesheets.length,
+      startDate: formatUtcDateKey(startDate),
+      endDate: formatUtcDateKey(endDate),
     });
 
-    // Fetch approved overtime in period
-    const overtimes = await prisma.overtimeRequest.findMany({
-      where: {
-        employeeId: data.employeeId,
-        status: 'APPROVED',
-        date: { gte: startDate, lte: endDate },
-      },
-    });
-
-    const totalWorkingMinutes = attendances.reduce((acc, a) => acc + a.workingMinutes, 0);
-    const regularHours = totalWorkingMinutes / 60;
-    const overtimeHours = overtimes.reduce((acc, o) => acc + o.hours, 0);
-    const totalHours = regularHours + overtimeHours;
-
-    const timesheet = await prisma.timesheet.upsert({
-      where: {
-        employeeId_startDate_endDate: {
-          employeeId: data.employeeId,
-          startDate: startDate,
-          endDate: endDate,
-        },
-      },
-      update: {
-        regularHours,
-        overtimeHours,
-        totalHours,
-      },
-      create: {
-        employeeId: data.employeeId,
-        startDate: startDate,
-        endDate: endDate,
-        regularHours,
-        overtimeHours,
-        totalHours,
-        leaveHours: 0,
-      },
-      include: {
-        employee: { include: { department: true, position: true } },
-      },
-    });
-
-    await logAudit('TIMESHEET_GENERATED', userId, { timesheetId: timesheet.id });
-    res.json(timesheet);
+    res.json({ count: timesheets.length, timesheets });
   } catch (error: any) {
     res.status(400).json({ error: error.message });
   }

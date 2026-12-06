@@ -8,9 +8,11 @@ export interface TabItem {
 }
 
 interface TabState {
+  homeTab: TabItem;
   tabs: TabItem[];
   activeKey: string;
   refreshKey: number;
+  setHomeTab: (home: TabItem, prefixFilter?: string) => void;
   addTab: (tab: Omit<TabItem, 'closable'> & { closable?: boolean }) => void;
   removeTab: (targetKey: string) => string | undefined;
   closeOthers: (currentKey: string) => void;
@@ -19,20 +21,42 @@ interface TabState {
   reloadCurrentTab: () => void;
 }
 
-const DASHBOARD_TAB: TabItem = {
+const DEFAULT_HOME_TAB: TabItem = {
   key: '/dashboard',
   label: 'Dashboard',
   path: '/dashboard',
   closable: false,
 };
 
+const isProtectedHomeKey = (key: string, homeKey: string) =>
+  key === homeKey || key === '/dashboard' || key === '/employee/dashboard';
+
 export const useTabStore = create<TabState>((set, get) => ({
-  tabs: [DASHBOARD_TAB],
-  activeKey: '/dashboard',
+  homeTab: DEFAULT_HOME_TAB,
+  tabs: [DEFAULT_HOME_TAB],
+  activeKey: DEFAULT_HOME_TAB.key,
   refreshKey: 0,
 
+  setHomeTab: (home, prefixFilter) => {
+    const { tabs, homeTab } = get();
+    if (homeTab.key === home.key && tabs.some((t) => t.key === home.key)) {
+      return;
+    }
+    const nonHomeTabs = tabs.filter(
+      (t) =>
+        t.key !== '/dashboard' &&
+        t.key !== '/employee/dashboard' &&
+        (!prefixFilter || t.key.startsWith(prefixFilter)),
+    );
+    set({
+      homeTab: { ...home, closable: false },
+      tabs: [{ ...home, closable: false }, ...nonHomeTabs],
+      activeKey: home.key,
+    });
+  },
+
   addTab: (newTab) => {
-    const { tabs } = get();
+    const { tabs, homeTab } = get();
     const existing = tabs.find((t) => t.key === newTab.key);
     if (!existing) {
       set({
@@ -40,11 +64,9 @@ export const useTabStore = create<TabState>((set, get) => ({
           ...tabs,
           {
             ...newTab,
-            // Enforce protection policy: /dashboard and /employee/dashboard are never closable
             closable:
               newTab.closable !== false &&
-              newTab.key !== '/dashboard' &&
-              newTab.key !== '/employee/dashboard',
+              !isProtectedHomeKey(newTab.key, homeTab.key),
           },
         ],
         activeKey: newTab.key,
@@ -55,15 +77,15 @@ export const useTabStore = create<TabState>((set, get) => ({
   },
 
   removeTab: (targetKey: string) => {
-    const { tabs, activeKey } = get();
-    // Deny closing protected dashboard tabs
-    if (targetKey === '/dashboard' || targetKey === '/employee/dashboard')
+    const { tabs, activeKey, homeTab } = get();
+    if (isProtectedHomeKey(targetKey, homeTab.key)) {
       return activeKey;
+    }
 
     let nextActiveKey = activeKey;
     if (activeKey === targetKey) {
       const idx = tabs.findIndex((t) => t.key === targetKey);
-      const nextTab = tabs[idx + 1] || tabs[idx - 1] || DASHBOARD_TAB;
+      const nextTab = tabs[idx + 1] || tabs[idx - 1] || homeTab;
       nextActiveKey = nextTab.key;
     }
 
@@ -76,10 +98,9 @@ export const useTabStore = create<TabState>((set, get) => ({
   },
 
   closeOthers: (currentKey: string) => {
-    const { tabs } = get();
-    // Retain essential dashboard and currently active tab
+    const { tabs, homeTab } = get();
     const retained = tabs.filter(
-      (t) => t.key === '/dashboard' || t.key === currentKey,
+      (t) => t.key === homeTab.key || t.key === currentKey,
     );
     set({
       tabs: retained,
@@ -88,11 +109,12 @@ export const useTabStore = create<TabState>((set, get) => ({
   },
 
   closeAll: () => {
+    const { homeTab } = get();
     set({
-      tabs: [DASHBOARD_TAB],
-      activeKey: '/dashboard',
+      tabs: [homeTab],
+      activeKey: homeTab.key,
     });
-    return '/dashboard';
+    return homeTab.key;
   },
 
   setActiveKey: (key: string) => set({ activeKey: key }),

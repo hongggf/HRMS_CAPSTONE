@@ -29,6 +29,7 @@ vi.mock('../api/employee', () => ({
     getMyProfile: vi.fn(),
     updateMyProfile: vi.fn(),
     uploadDocument: vi.fn(),
+    fetchDocumentBlob: vi.fn(),
   },
 }));
 
@@ -276,6 +277,17 @@ describe('Phase 5: Employee Self-Service Attendance, Leave, Profile & Notificati
       expect(screen.getAllByText('EMP-0101').length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText(/Senior Software Engineer/i).length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText('aws_cert.pdf')).toBeInTheDocument();
+
+      // View document triggers authenticated blob fetch & preview modal
+      globalThis.URL.createObjectURL = vi.fn(() => 'blob:mock-doc-url');
+      globalThis.URL.revokeObjectURL = vi.fn();
+      vi.mocked(employeeApi.fetchDocumentBlob).mockResolvedValue(
+        new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: /view/i }));
+      await waitFor(() => {
+        expect(employeeApi.fetchDocumentBlob).toHaveBeenCalledWith(101, 1, false);
+      });
 
       // Open Edit Contact Modal
       const editBtn = screen.getByRole('button', { name: /edit contact/i });

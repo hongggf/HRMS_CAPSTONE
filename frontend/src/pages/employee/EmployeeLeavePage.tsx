@@ -11,6 +11,7 @@ import {
   Select,
   DatePicker,
   Input,
+  InputNumber,
   Typography,
   Space,
   Progress,
@@ -41,9 +42,11 @@ import {
   LeaveBalance,
   LeaveRequest,
   LeaveType,
+  OvertimeRequest,
   RequestStatus,
 } from '../../types/attendance';
 import { normalizeApiError } from '../../api/client';
+import { formatDateOnly } from '../../utils/dateUtils';
 
 const { Title, Text, Paragraph } = Typography;
 const { RangePicker } = DatePicker;
@@ -53,8 +56,10 @@ export const EmployeeLeavePage: React.FC = () => {
   const queryClient = useQueryClient();
   const { token } = theme.useToken();
   const [form] = Form.useForm();
+  const [overtimeForm] = Form.useForm();
 
   const [isApplyModalVisible, setIsApplyModalVisible] = useState(false);
+  const [isOvertimeModalVisible, setIsOvertimeModalVisible] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
   // 1. Fetch authenticated employee profile
@@ -91,6 +96,55 @@ export const EmployeeLeavePage: React.FC = () => {
   const { data: leaveTypes = [], isLoading: isTypesLoading } = useQuery<LeaveType[]>({
     queryKey: ['leave-types'],
     queryFn: () => attendanceApi.getLeaveTypes(),
+  });
+
+  // 5. Fetch employee overtime requests
+  const {
+    data: overtimeRequests = [],
+    refetch: refetchOvertime,
+  } = useQuery<OvertimeRequest[]>({
+    queryKey: ['my-overtime', profile?.id],
+    queryFn: () =>
+      attendanceApi.getMyOvertimeRequests
+        ? attendanceApi.getMyOvertimeRequests()
+        : Promise.resolve([]),
+    enabled: !!profile?.id,
+  });
+
+  // Create Overtime Request Mutation
+  const applyOvertimeMutation = useMutation({
+    mutationFn: async (values: any) => {
+      if (!profile) throw new Error('Employee profile not loaded');
+      return attendanceApi.createOvertimeRequest({
+        employeeId: profile.id,
+        date: dayjs(values.date).format('YYYY-MM-DD') + 'T00:00:00.000Z',
+        hours: Number(values.hours),
+        reason: values.reason,
+      });
+    },
+    onSuccess: () => {
+      message.success('Overtime request submitted successfully!');
+      setIsOvertimeModalVisible(false);
+      overtimeForm.resetFields();
+      queryClient.invalidateQueries({ queryKey: ['my-overtime'] });
+    },
+    onError: (err: any) => {
+      message.error(normalizeApiError(err).message || 'Failed to submit overtime request');
+    },
+  });
+
+  // Cancel Overtime Request Mutation
+  const cancelOvertimeMutation = useMutation({
+    mutationFn: async (id: number) => {
+      return attendanceApi.cancelMyOvertimeRequest(id);
+    },
+    onSuccess: () => {
+      message.success('Overtime request cancelled.');
+      queryClient.invalidateQueries({ queryKey: ['my-overtime'] });
+    },
+    onError: (err: any) => {
+      message.error(normalizeApiError(err).message || 'Failed to cancel overtime request');
+    },
   });
 
   // Create Leave Request Mutation
@@ -272,9 +326,16 @@ export const EmployeeLeavePage: React.FC = () => {
             onClick={() => {
               refetchBalances();
               refetchRequests();
+              refetchOvertime();
             }}
           >
             Refresh
+          </Button>
+          <Button
+            icon={<ClockCircleOutlined />}
+            onClick={() => setIsOvertimeModalVisible(true)}
+          >
+            Request Overtime
           </Button>
           <Button
             type="primary"
@@ -387,6 +448,122 @@ export const EmployeeLeavePage: React.FC = () => {
           }}
         />
       </Card>
+
+      {/* Overtime Requests Table */}
+      <Card
+        title={
+          <Space>
+            <ClockCircleOutlined style={{ color: '#fa8c16' }} />
+            <span>My Overtime Requests</span>
+          </Space>
+        }
+        bordered={false}
+        style={{ marginTop: 24 }}
+      >
+        <Table
+          dataSource={overtimeRequests}
+          rowKey="id"
+          pagination={{ pageSize: 8 }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="No overtime requests submitted yet."
+              />
+            ),
+          }}
+          columns={[
+            {
+              title: 'Date',
+              dataIndex: 'date',
+              key: 'date',
+              render: (d: string) => formatDateOnly(d),
+            },
+            {
+              title: 'Hours',
+              dataIndex: 'hours',
+              key: 'hours',
+              render: (h: number) => <Tag color="blue">{h} hrs</Tag>,
+            },
+            {
+              title: 'Reason',
+              dataIndex: 'reason',
+              key: 'reason',
+            },
+            {
+              title: 'Status',
+              dataIndex: 'status',
+              key: 'status',
+              render: (status: RequestStatus) => renderStatusBadge(status),
+            },
+            {
+              title: 'Actions',
+              key: 'actions',
+              render: (_: any, record: OvertimeRequest) => {
+                if (record.status !== 'SUBMITTED' && record.status !== 'DRAFT') {
+                  return <Text type="secondary">—</Text>;
+                }
+                return (
+                  <Popconfirm
+                    title="Cancel Overtime Request"
+                    description="Are you sure you want to cancel this overtime request?"
+                    onConfirm={() => cancelOvertimeMutation.mutate(record.id)}
+                    okText="Yes"
+                    cancelText="No"
+                  >
+                    <Button size="small" danger>
+                      Cancel
+                    </Button>
+                  </Popconfirm>
+                );
+              },
+            },
+          ]}
+        />
+      </Card>
+
+      {/* Apply Overtime Modal */}
+      <Modal
+        title="Request Overtime"
+        open={isOvertimeModalVisible}
+        onCancel={() => {
+          setIsOvertimeModalVisible(false);
+          overtimeForm.resetFields();
+        }}
+        onOk={() => overtimeForm.submit()}
+        okText="Submit Overtime Request"
+        confirmLoading={applyOvertimeMutation.isPending}
+        destroyOnHidden
+      >
+        <Form
+          form={overtimeForm}
+          layout="vertical"
+          onFinish={(values) => applyOvertimeMutation.mutate(values)}
+          initialValues={{ hours: 2 }}
+        >
+          <Form.Item
+            name="date"
+            label="Overtime Date"
+            rules={[{ required: true, message: 'Please select a date' }]}
+          >
+            <DatePicker style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item
+            name="hours"
+            label="Hours"
+            rules={[{ required: true, message: 'Please enter overtime hours' }]}
+          >
+            <InputNumber min={0.5} max={24} step={0.5} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item
+            name="reason"
+            label="Reason"
+            rules={[{ required: true, message: 'Please provide a reason' }]}
+          >
+            <TextArea rows={3} placeholder="Describe the overtime work..." />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       {/* Apply Leave Modal */}
       <Modal

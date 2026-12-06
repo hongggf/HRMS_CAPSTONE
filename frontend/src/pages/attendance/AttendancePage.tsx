@@ -15,8 +15,12 @@ import {
   Popconfirm,
   Badge,
   message,
-  Alert,
   Empty,
+  Segmented,
+  Modal,
+  Form,
+  Input,
+  DatePicker,
 } from 'antd';
 import {
   ClockCircleOutlined,
@@ -35,11 +39,12 @@ import {
   BarChartOutlined,
   HistoryOutlined,
   WarningOutlined,
-  SafetyCertificateOutlined,
   SettingOutlined,
+  DeleteOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
+import dayjs from 'dayjs';
 import { attendanceApi } from '../../api/attendance';
 import { employeeApi } from '../../api/employee';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -51,6 +56,7 @@ import {
   OvertimeRequest,
   Timesheet,
   LeaveType,
+  Holiday,
 } from '../../types/attendance';
 import { Employee } from '../../types/employee';
 import {
@@ -75,8 +81,8 @@ export const AttendancePage: React.FC = () => {
   const { user } = useAuthStore();
   const currentUserId = user?.id;
 
-  // Active Screen / Tab
-  const [activeTab, setActiveTab] = useState<string>('overview');
+  // 4 streamlined tabs
+  const [activeTab, setActiveTab] = useState<string>('records');
 
   // Filters
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<
@@ -85,28 +91,24 @@ export const AttendancePage: React.FC = () => {
   const [selectedStatus, setSelectedStatus] = useState<string | undefined>(
     undefined,
   );
+  const [recordScope, setRecordScope] = useState<'ALL' | 'EXCEPTIONS'>('ALL');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<
     number | undefined
   >(undefined);
 
-  // Modals & Drawers state
-  const [correctionModalOpen, setCorrectionModalOpen] =
-    useState<boolean>(false);
+  // Modals & Drawers
+  const [correctionModalOpen, setCorrectionModalOpen] = useState(false);
   const [selectedRecordForCorrection, setSelectedRecordForCorrection] =
     useState<AttendanceRecord | null>(null);
-  const [createShiftOpen, setCreateShiftOpen] = useState<boolean>(false);
-  const [assignShiftOpen, setAssignShiftOpen] = useState<boolean>(false);
-  const [createLeaveOpen, setCreateLeaveOpen] = useState<boolean>(false);
-  const [manageLeaveTypesOpen, setManageLeaveTypesOpen] =
-    useState<boolean>(false);
-  const [createOvertimeOpen, setCreateOvertimeOpen] = useState<boolean>(false);
-  const [generateTimesheetOpen, setGenerateTimesheetOpen] =
-    useState<boolean>(false);
-
-  // Detail Drawer state
+  const [createShiftOpen, setCreateShiftOpen] = useState(false);
+  const [assignShiftOpen, setAssignShiftOpen] = useState(false);
+  const [createLeaveOpen, setCreateLeaveOpen] = useState(false);
+  const [manageLeaveTypesOpen, setManageLeaveTypesOpen] = useState(false);
+  const [createOvertimeOpen, setCreateOvertimeOpen] = useState(false);
+  const [generateTimesheetOpen, setGenerateTimesheetOpen] = useState(false);
+  const [createHolidayOpen, setCreateHolidayOpen] = useState(false);
+  const [holidayForm] = Form.useForm();
   const [detailItem, setDetailItem] = useState<DetailItem | null>(null);
-
-  // In-flight tracking to disable buttons during pending requests
   const [processingId, setProcessingId] = useState<string | null>(null);
 
   // ================= Queries =================
@@ -144,6 +146,16 @@ export const AttendancePage: React.FC = () => {
   } = useQuery<EmployeeShift[]>({
     queryKey: ['employee-shifts-list', selectedEmployeeId],
     queryFn: () => attendanceApi.getEmployeeShifts(selectedEmployeeId),
+  });
+
+  const {
+    data: holidays = [],
+    isLoading: loadingHolidays,
+    refetch: refetchHolidays,
+  } = useQuery<Holiday[]>({
+    queryKey: ['holidays-list'],
+    queryFn: () =>
+      attendanceApi.getHolidays ? attendanceApi.getHolidays() : Promise.resolve([]),
   });
 
   const { data: leaveTypes = [] } = useQuery<LeaveType[]>({
@@ -207,14 +219,14 @@ export const AttendancePage: React.FC = () => {
     refetch: refetchAudit,
   } = useQuery({
     queryKey: ['attendance-audit-logs'],
-    queryFn: () => attendanceApi.getAttendanceAuditLogs({ limit: 50 }),
+    queryFn: () => attendanceApi.getAttendanceAuditLogs({ limit: 30 }),
   });
 
-  // Global Refetch
   const handleRefetchAll = () => {
     refetchAttendances();
     refetchShifts();
     refetchEmpShifts();
+    refetchHolidays();
     refetchLeaves();
     refetchOvertime();
     refetchTimesheets();
@@ -239,11 +251,11 @@ export const AttendancePage: React.FC = () => {
         `Leave request ${variables.status.toLowerCase()} successfully`,
       );
       queryClient.invalidateQueries({ queryKey: ['leave-requests-list'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance-records'] });
       setProcessingId(null);
     },
     onError: (err: any) => {
-      const msg = err.response?.data?.error || err.message || 'Action failed';
-      message.error(msg);
+      message.error(err.response?.data?.error || err.message || 'Action failed');
       setProcessingId(null);
     },
   });
@@ -267,13 +279,40 @@ export const AttendancePage: React.FC = () => {
       setProcessingId(null);
     },
     onError: (err: any) => {
-      const msg = err.response?.data?.error || err.message || 'Action failed';
-      message.error(msg);
+      message.error(err.response?.data?.error || err.message || 'Action failed');
       setProcessingId(null);
     },
   });
 
-  // ================= Metric Aggregations =================
+  const createHolidayMutation = useMutation({
+    mutationFn: (values: { name: string; date: dayjs.Dayjs }) =>
+      attendanceApi.createHoliday({
+        name: values.name.trim(),
+        date: values.date.format('YYYY-MM-DD') + 'T00:00:00.000Z',
+      }),
+    onSuccess: () => {
+      message.success('Holiday added');
+      setCreateHolidayOpen(false);
+      holidayForm.resetFields();
+      queryClient.invalidateQueries({ queryKey: ['holidays-list'] });
+    },
+    onError: (err: any) => {
+      message.error(err.response?.data?.error || err.message || 'Failed to add holiday');
+    },
+  });
+
+  const deleteHolidayMutation = useMutation({
+    mutationFn: (id: number) => attendanceApi.deleteHoliday(id),
+    onSuccess: () => {
+      message.success('Holiday removed');
+      queryClient.invalidateQueries({ queryKey: ['holidays-list'] });
+    },
+    onError: (err: any) => {
+      message.error(err.response?.data?.error || err.message || 'Failed to delete holiday');
+    },
+  });
+
+  // ================= Aggregations =================
   const departments = useMemo(() => {
     const map = new Map<number, string>();
     employees.forEach((e) => {
@@ -282,61 +321,75 @@ export const AttendancePage: React.FC = () => {
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [employees]);
 
-  const todayPresentCount = useMemo(() => {
-    return attendances.filter(
-      (a) => a.status === 'PRESENT' || a.status === 'LATE',
-    ).length;
-  }, [attendances]);
+  const todayPresentCount = useMemo(
+    () =>
+      attendances.filter(
+        (a) =>
+          a.status === 'PRESENT' ||
+          a.status === 'LATE' ||
+          a.status === 'EARLY_LEAVE',
+      ).length,
+    [attendances],
+  );
 
-  const lateArrivalsCount = useMemo(() => {
-    return attendances.filter((a) => a.lateMinutes > 0 || a.status === 'LATE')
-      .length;
-  }, [attendances]);
+  const lateArrivalsCount = useMemo(
+    () =>
+      attendances.filter((a) => a.lateMinutes > 0 || a.status === 'LATE')
+        .length,
+    [attendances],
+  );
 
-  const missingCheckOutCount = useMemo(() => {
-    return attendances.filter((a) => a.checkIn !== null && a.checkOut === null)
-      .length;
-  }, [attendances]);
+  const missingCheckOutCount = useMemo(
+    () =>
+      attendances.filter((a) => a.checkIn !== null && a.checkOut === null)
+        .length,
+    [attendances],
+  );
 
-  const pendingLeavesCount = useMemo(() => {
-    return leaveRequests.filter((l) => l.status === 'SUBMITTED').length;
-  }, [leaveRequests]);
+  const pendingLeavesCount = useMemo(
+    () => leaveRequests.filter((l) => l.status === 'SUBMITTED').length,
+    [leaveRequests],
+  );
 
-  const pendingOvertimeCount = useMemo(() => {
-    return overtimeRequests.filter((o) => o.status === 'SUBMITTED').length;
-  }, [overtimeRequests]);
+  const pendingOvertimeCount = useMemo(
+    () => overtimeRequests.filter((o) => o.status === 'SUBMITTED').length,
+    [overtimeRequests],
+  );
 
-  // Exceptions dataset
-  const exceptionRecords = useMemo(() => {
-    return attendances.filter(
-      (a) =>
-        a.checkOut === null ||
-        a.lateMinutes > 0 ||
-        a.status === 'LATE' ||
-        a.status === 'ABSENT',
-    );
-  }, [attendances]);
+  const exceptionRecords = useMemo(
+    () =>
+      attendances.filter(
+        (a) =>
+          (a.checkIn !== null && a.checkOut === null) ||
+          a.lateMinutes > 0 ||
+          a.earlyDeparture > 0 ||
+          a.status === 'LATE' ||
+          a.status === 'EARLY_LEAVE' ||
+          a.status === 'ABSENT',
+      ),
+    [attendances],
+  );
 
-  // ================= Columns Definitions =================
+  const visibleAttendances =
+    recordScope === 'EXCEPTIONS' ? exceptionRecords : attendances;
 
-  // 1. Daily Records Columns (Administrative review - NO clock in/out buttons)
+  // ================= Columns =================
+  const renderEmployeeCell = (emp?: Employee, fallbackId?: number) => (
+    <div>
+      <Text strong>
+        {emp ? `${emp.firstName} ${emp.lastName}` : `ID: ${fallbackId}`}
+      </Text>
+      <div style={{ fontSize: 12, color: '#888' }}>
+        {emp?.employeeId} | {emp?.department?.name || 'No Dept'}
+      </div>
+    </div>
+  );
+
   const attendanceColumns: ColumnsType<AttendanceRecord> = [
     {
       title: 'Employee',
       key: 'employee',
-      render: (_, r) => (
-        <div>
-          <Text strong>
-            {r.employee
-              ? `${r.employee.firstName} ${r.employee.lastName}`
-              : `ID: ${r.employeeId}`}
-          </Text>
-          <div style={{ fontSize: 12, color: '#888' }}>
-            {r.employee?.employeeId} |{' '}
-            {r.employee?.department?.name || 'No Dept'}
-          </div>
-        </div>
-      ),
+      render: (_, r) => renderEmployeeCell(r.employee, r.employeeId),
     },
     {
       title: `Date (${DOCUMENTED_TIMEZONE})`,
@@ -354,8 +407,14 @@ export const AttendancePage: React.FC = () => {
       title: 'Check-Out',
       dataIndex: 'checkOut',
       key: 'checkOut',
-      render: (val) =>
-        val ? formatTimestamp(val) : <Tag color="warning">Open (Unclosed)</Tag>,
+      render: (val, r) =>
+        val ? (
+          formatTimestamp(val)
+        ) : r.status === 'LEAVE' || r.status === 'HOLIDAY' ? (
+          <Tag>—</Tag>
+        ) : (
+          <Tag color="warning">Open (Unclosed)</Tag>
+        ),
     },
     {
       title: 'Working Hours',
@@ -375,13 +434,18 @@ export const AttendancePage: React.FC = () => {
         let color = 'default';
         if (status === 'PRESENT') color = 'success';
         if (status === 'LATE') color = 'warning';
+        if (status === 'EARLY_LEAVE') color = 'orange';
         if (status === 'ABSENT') color = 'error';
         if (status === 'LEAVE') color = 'purple';
+        if (status === 'HOLIDAY') color = 'cyan';
         return (
-          <Space>
+          <Space wrap size={4}>
             <Tag color={color}>{status}</Tag>
             {r.lateMinutes > 0 && (
               <Tag color="volcano">{r.lateMinutes}m Late</Tag>
+            )}
+            {r.earlyDeparture > 0 && (
+              <Tag color="orange">{r.earlyDeparture}m Early</Tag>
             )}
           </Space>
         );
@@ -414,89 +478,6 @@ export const AttendancePage: React.FC = () => {
     },
   ];
 
-  // 2. Exceptions Columns
-  const exceptionColumns: ColumnsType<AttendanceRecord> = [
-    {
-      title: 'Employee',
-      key: 'employee',
-      render: (_, r) => (
-        <div>
-          <Text strong>
-            {r.employee
-              ? `${r.employee.firstName} ${r.employee.lastName}`
-              : `ID: ${r.employeeId}`}
-          </Text>
-          <div style={{ fontSize: 12, color: '#888' }}>
-            {r.employee?.employeeId} |{' '}
-            {r.employee?.department?.name || 'No Dept'}
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: `Date (${DOCUMENTED_TIMEZONE})`,
-      dataIndex: 'date',
-      key: 'date',
-      render: (val) => formatDateOnly(val),
-    },
-    {
-      title: 'Exception Type',
-      key: 'exceptionType',
-      render: (_, r) => {
-        if (r.checkIn && !r.checkOut) {
-          return <Tag color="error">Missing Check-Out (Open Punch)</Tag>;
-        }
-        if (r.lateMinutes > 0) {
-          return <Tag color="warning">Late Arrival ({r.lateMinutes} mins)</Tag>;
-        }
-        if (r.status === 'ABSENT') {
-          return <Tag color="volcano">Unresolved Absence</Tag>;
-        }
-        return <Tag color="default">Review Required</Tag>;
-      },
-    },
-    {
-      title: 'Recorded Check-In',
-      dataIndex: 'checkIn',
-      key: 'checkIn',
-      render: (val) => (val ? formatTimestamp(val) : <Tag>Missing</Tag>),
-    },
-    {
-      title: 'Recorded Check-Out',
-      dataIndex: 'checkOut',
-      key: 'checkOut',
-      render: (val) =>
-        val ? formatTimestamp(val) : <Tag color="warning">Missing</Tag>,
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      render: (_, r) => (
-        <Space>
-          <Button
-            size="small"
-            icon={<EyeOutlined />}
-            onClick={() => setDetailItem({ type: 'ATTENDANCE', data: r })}
-          >
-            Details
-          </Button>
-          <Button
-            size="small"
-            type="primary"
-            icon={<AuditOutlined />}
-            onClick={() => {
-              setSelectedRecordForCorrection(r);
-              setCorrectionModalOpen(true);
-            }}
-          >
-            Submit Correction
-          </Button>
-        </Space>
-      ),
-    },
-  ];
-
-  // 3. Shift Columns
   const shiftColumns: ColumnsType<Shift> = [
     {
       title: 'Shift Name',
@@ -521,6 +502,7 @@ export const AttendancePage: React.FC = () => {
       key: 'workingDays',
       render: (val: string) => {
         const dayMap: Record<string, string> = {
+          '0': 'Sun',
           '1': 'Mon',
           '2': 'Tue',
           '3': 'Wed',
@@ -553,24 +535,11 @@ export const AttendancePage: React.FC = () => {
     },
   ];
 
-  // Staff Shift Assignment Columns
   const employeeShiftColumns: ColumnsType<EmployeeShift> = [
     {
       title: 'Employee',
       key: 'employee',
-      render: (_, r) => (
-        <div>
-          <Text strong>
-            {r.employee
-              ? `${r.employee.firstName} ${r.employee.lastName}`
-              : `ID: ${r.employeeId}`}
-          </Text>
-          <div style={{ fontSize: 12, color: '#888' }}>
-            {r.employee?.employeeId} |{' '}
-            {r.employee?.department?.name || 'No Dept'}
-          </div>
-        </div>
-      ),
+      render: (_, r) => renderEmployeeCell(r.employee, r.employeeId),
     },
     {
       title: 'Assigned Shift',
@@ -600,25 +569,20 @@ export const AttendancePage: React.FC = () => {
     },
   ];
 
-  // 4. Leave Request Columns
+  const renderStatusBadge = (status: string) => {
+    let color = 'default';
+    if (status === 'APPROVED') color = 'success';
+    if (status === 'REJECTED') color = 'error';
+    if (status === 'SUBMITTED') color = 'processing';
+    return <Tag color={color}>{status}</Tag>;
+  };
+
   const leaveColumns: ColumnsType<LeaveRequest> = [
     {
       title: 'Employee',
       key: 'employee',
       width: 180,
-      render: (_, r) => (
-        <div>
-          <Text strong>
-            {r.employee
-              ? `${r.employee.firstName} ${r.employee.lastName}`
-              : `ID: ${r.employeeId}`}
-          </Text>
-          <div style={{ fontSize: 12, color: '#888' }}>
-            {r.employee?.employeeId} |{' '}
-            {r.employee?.department?.name || 'No Dept'}
-          </div>
-        </div>
-      ),
+      render: (_, r) => renderEmployeeCell(r.employee, r.employeeId),
     },
     {
       title: 'Leave Type',
@@ -633,7 +597,7 @@ export const AttendancePage: React.FC = () => {
     {
       title: 'Period (UTC)',
       key: 'period',
-      width: 220,
+      width: 210,
       render: (_, r) =>
         `${formatDateOnly(r.startDate)} — ${formatDateOnly(r.endDate)}`,
     },
@@ -648,19 +612,13 @@ export const AttendancePage: React.FC = () => {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      width: 120,
-      render: (status: string) => {
-        let color = 'default';
-        if (status === 'APPROVED') color = 'success';
-        if (status === 'REJECTED') color = 'error';
-        if (status === 'SUBMITTED') color = 'processing';
-        return <Tag color={color}>{status}</Tag>;
-      },
+      width: 110,
+      render: renderStatusBadge,
     },
     {
       title: 'Actions',
       key: 'actions',
-      width: 260,
+      width: 250,
       render: (_, r) => {
         const isSelf = r.employee?.userId === currentUserId;
         const isProcessing = processingId === `leave-${r.id}`;
@@ -679,7 +637,7 @@ export const AttendancePage: React.FC = () => {
 
         if (isSelf) {
           return (
-            <Tooltip title="Self-approval is strictly blocked by company security policy. Another authorized HR officer must approve this request.">
+            <Tooltip title="Self-approval is blocked. Another authorized HR officer must review.">
               <Button size="small" disabled>
                 Self-Approval Blocked
               </Button>
@@ -698,7 +656,7 @@ export const AttendancePage: React.FC = () => {
             </Button>
             <Popconfirm
               title="Approve Leave Request"
-              description="Are you sure you want to approve this leave request? Leave balance will be deducted atomically."
+              description="Are you sure you want to approve this leave request? Working days will be deducted from leave balance and marked in attendance."
               onConfirm={() =>
                 leaveStatusMutation.mutate({ id: r.id, status: 'APPROVED' })
               }
@@ -742,24 +700,11 @@ export const AttendancePage: React.FC = () => {
     },
   ];
 
-  // 5. Overtime Columns
   const overtimeColumns: ColumnsType<OvertimeRequest> = [
     {
       title: 'Employee',
       key: 'employee',
-      render: (_, r) => (
-        <div>
-          <Text strong>
-            {r.employee
-              ? `${r.employee.firstName} ${r.employee.lastName}`
-              : `ID: ${r.employeeId}`}
-          </Text>
-          <div style={{ fontSize: 12, color: '#888' }}>
-            {r.employee?.employeeId} |{' '}
-            {r.employee?.department?.name || 'No Dept'}
-          </div>
-        </div>
-      ),
+      render: (_, r) => renderEmployeeCell(r.employee, r.employeeId),
     },
     {
       title: `Date (${DOCUMENTED_TIMEZONE})`,
@@ -783,18 +728,12 @@ export const AttendancePage: React.FC = () => {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      render: (status: string) => {
-        let color = 'default';
-        if (status === 'APPROVED') color = 'success';
-        if (status === 'REJECTED') color = 'error';
-        if (status === 'SUBMITTED') color = 'processing';
-        return <Tag color={color}>{status}</Tag>;
-      },
+      render: renderStatusBadge,
     },
     {
       title: 'Actions',
       key: 'actions',
-      width: 260,
+      width: 250,
       render: (_, r) => {
         const isSelf = r.employee?.userId === currentUserId;
         const isProcessing = processingId === `overtime-${r.id}`;
@@ -813,7 +752,7 @@ export const AttendancePage: React.FC = () => {
 
         if (isSelf) {
           return (
-            <Tooltip title="Self-approval is strictly blocked by company security policy. Another authorized HR officer must approve this request.">
+            <Tooltip title="Self-approval is blocked. Another authorized HR officer must review.">
               <Button size="small" disabled>
                 Self-Approval Blocked
               </Button>
@@ -876,24 +815,11 @@ export const AttendancePage: React.FC = () => {
     },
   ];
 
-  // 6. Timesheet Columns
   const timesheetColumns: ColumnsType<Timesheet> = [
     {
       title: 'Employee',
       key: 'employee',
-      render: (_, r) => (
-        <div>
-          <Text strong>
-            {r.employee
-              ? `${r.employee.firstName} ${r.employee.lastName}`
-              : `ID: ${r.employeeId}`}
-          </Text>
-          <div style={{ fontSize: 12, color: '#888' }}>
-            {r.employee?.employeeId} |{' '}
-            {r.employee?.department?.name || 'No Dept'}
-          </div>
-        </div>
-      ),
+      render: (_, r) => renderEmployeeCell(r.employee, r.employeeId),
     },
     {
       title: 'Period Range',
@@ -906,6 +832,12 @@ export const AttendancePage: React.FC = () => {
       dataIndex: 'regularHours',
       key: 'regularHours',
       render: (val) => `${val} hrs`,
+    },
+    {
+      title: 'Paid Leave Hours',
+      dataIndex: 'leaveHours',
+      key: 'leaveHours',
+      render: (val?: number) => `${val ?? 0} hrs`,
     },
     {
       title: 'Overtime Hours',
@@ -943,7 +875,6 @@ export const AttendancePage: React.FC = () => {
     },
   ];
 
-  // 7. Audit Log Columns
   const auditColumns: ColumnsType<any> = [
     {
       title: 'Timestamp (UTC)',
@@ -968,7 +899,7 @@ export const AttendancePage: React.FC = () => {
       render: (_, r) => `${r.entityType || 'Record'} #${r.entityId || '—'}`,
     },
     {
-      title: 'Changes / New Values',
+      title: 'Changes',
       key: 'details',
       ellipsis: true,
       render: (_, r) => (
@@ -979,195 +910,44 @@ export const AttendancePage: React.FC = () => {
     },
   ];
 
-  // ================= Tab Items =================
+  // ================= 4 Streamlined Tabs =================
   const tabItems = [
-    {
-      key: 'overview',
-      label: (
-        <span>
-          <ClockCircleOutlined /> Attendance Overview
-        </span>
-      ),
-      children: (
-        <div>
-          {/* Executive Summary Metrics */}
-          <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
-            <Col xs={24} sm={12} lg={4}>
-              <Card bordered hoverable onClick={() => setActiveTab('records')}>
-                <Statistic
-                  title="Today's Punches"
-                  value={todayPresentCount}
-                  valueStyle={{ color: '#1890ff', fontWeight: 600 }}
-                  prefix={<FieldTimeOutlined />}
-                  suffix="active"
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} lg={4}>
-              <Card
-                bordered
-                hoverable
-                onClick={() => setActiveTab('exceptions')}
-              >
-                <Statistic
-                  title="Late Arrivals"
-                  value={lateArrivalsCount}
-                  valueStyle={{
-                    color: lateArrivalsCount > 0 ? '#fa8c16' : '#52c41a',
-                    fontWeight: 600,
-                  }}
-                  prefix={<ExclamationCircleOutlined />}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} lg={4}>
-              <Card
-                bordered
-                hoverable
-                onClick={() => setActiveTab('exceptions')}
-              >
-                <Statistic
-                  title="Missing Check-Out"
-                  value={missingCheckOutCount}
-                  valueStyle={{
-                    color: missingCheckOutCount > 0 ? '#ff4d4f' : '#52c41a',
-                    fontWeight: 600,
-                  }}
-                  prefix={<WarningOutlined />}
-                  suffix="open"
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} lg={4}>
-              <Card bordered hoverable onClick={() => setActiveTab('shifts')}>
-                <Statistic
-                  title="Configured Shifts"
-                  value={shifts.length}
-                  valueStyle={{ color: '#722ed1', fontWeight: 600 }}
-                  prefix={<ScheduleOutlined />}
-                  suffix="templates"
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} lg={4}>
-              <Card bordered hoverable onClick={() => setActiveTab('leaves')}>
-                <Statistic
-                  title="Pending Leaves"
-                  value={pendingLeavesCount}
-                  valueStyle={{
-                    color: pendingLeavesCount > 0 ? '#13c2c2' : '#888',
-                    fontWeight: 600,
-                  }}
-                  prefix={<CalendarOutlined />}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={12} lg={4}>
-              <Card bordered hoverable onClick={() => setActiveTab('overtime')}>
-                <Statistic
-                  title="Pending Overtime"
-                  value={pendingOvertimeCount}
-                  valueStyle={{
-                    color: pendingOvertimeCount > 0 ? '#eb2f96' : '#888',
-                    fontWeight: 600,
-                  }}
-                  prefix={<FieldTimeOutlined />}
-                />
-              </Card>
-            </Col>
-          </Row>
-
-          <Alert
-            message="Real-World HR Operation Principle"
-            description="HR Attendance officers administer, review, and audit records; employees punch in/out using authorized biometric devices or employee self-service. Any HR corrections must preserve original data and require mandatory business justification."
-            type="info"
-            showIcon
-            style={{ marginBottom: 20 }}
-          />
-
-          <Row gutter={[16, 16]}>
-            <Col xs={24} md={12}>
-              <Card title="Quick Review Shortcuts" bordered>
-                <Space direction="vertical" style={{ width: '100%' }}>
-                  <Button
-                    block
-                    type="primary"
-                    onClick={() => setActiveTab('records')}
-                  >
-                    Inspect Daily Attendance Records ({attendances.length}{' '}
-                    total)
-                  </Button>
-                  <Button block onClick={() => setActiveTab('exceptions')}>
-                    Review Attendance Exceptions ({exceptionRecords.length}{' '}
-                    flagged)
-                  </Button>
-                  <Button block onClick={() => setActiveTab('corrections')}>
-                    Employee Correction Requests Desk
-                  </Button>
-                  <Button block onClick={() => setActiveTab('leaves')}>
-                    Leave Approvals Desk ({pendingLeavesCount} pending)
-                  </Button>
-                </Space>
-              </Card>
-            </Col>
-            <Col xs={24} md={12}>
-              <Card title="Operational Governance" bordered>
-                <div style={{ fontSize: 13, lineHeight: '22px' }}>
-                  <p>
-                    <SafetyCertificateOutlined
-                      style={{ color: '#52c41a', marginRight: 8 }}
-                    />
-                    <strong>Self-Approval Prevention:</strong> Officers cannot
-                    approve their own leave or overtime requests.
-                  </p>
-                  <p>
-                    <ClockCircleOutlined
-                      style={{ color: '#1890ff', marginRight: 8 }}
-                    />
-                    <strong>Documented Timezone:</strong> All dates, timestamps,
-                    and durations adhere to documented standard UTC.
-                  </p>
-                  <p>
-                    <HistoryOutlined
-                      style={{ color: '#722ed1', marginRight: 8 }}
-                    />
-                    <strong>Full Audit Trail:</strong> All record status changes
-                    and shift assignments are recorded in system audit logs.
-                  </p>
-                </div>
-              </Card>
-            </Col>
-          </Row>
-        </div>
-      ),
-    },
     {
       key: 'records',
       label: (
         <span>
-          <FieldTimeOutlined /> Daily Records
+          <FieldTimeOutlined /> Attendance & Corrections{' '}
+          {exceptionRecords.length > 0 && (
+            <Badge count={exceptionRecords.length} size="small" />
+          )}
         </span>
       ),
       children: (
         <div>
-          {/* Subtitle explaining HR Administrative Role */}
-          <div style={{ marginBottom: 16 }}>
-            <Text type="secondary">
-              Review officially recorded employee attendance punches, working
-              hours, and statuses. Employees record attendance via approved
-              devices or portals.
-            </Text>
-          </div>
-
-          {/* Filter Bar */}
           <Card size="small" style={{ marginBottom: 16 }}>
             <Row gutter={[16, 8]} align="middle" justify="space-between">
-              <Col xs={24} sm={16}>
+              <Col xs={24} md={16}>
                 <Space wrap>
+                  <Segmented
+                    value={recordScope}
+                    onChange={(val) =>
+                      setRecordScope(val as 'ALL' | 'EXCEPTIONS')
+                    }
+                    options={[
+                      {
+                        label: `All Records (${attendances.length})`,
+                        value: 'ALL',
+                      },
+                      {
+                        label: `Exceptions (${exceptionRecords.length})`,
+                        value: 'EXCEPTIONS',
+                      },
+                    ]}
+                  />
                   <Select
                     allowClear
                     placeholder="Filter by Employee..."
-                    style={{ width: 220 }}
+                    style={{ width: 210 }}
                     value={selectedEmployeeId}
                     onChange={(val) => setSelectedEmployeeId(val)}
                   >
@@ -1177,20 +957,20 @@ export const AttendancePage: React.FC = () => {
                       </Select.Option>
                     ))}
                   </Select>
-
                   <Select
                     allowClear
                     placeholder="Filter by Status..."
-                    style={{ width: 160 }}
+                    style={{ width: 150 }}
                     value={selectedStatus}
                     onChange={(val) => setSelectedStatus(val)}
                   >
                     <Select.Option value="PRESENT">PRESENT</Select.Option>
                     <Select.Option value="LATE">LATE</Select.Option>
+                    <Select.Option value="EARLY_LEAVE">EARLY_LEAVE</Select.Option>
                     <Select.Option value="ABSENT">ABSENT</Select.Option>
                     <Select.Option value="LEAVE">LEAVE</Select.Option>
+                    <Select.Option value="HOLIDAY">HOLIDAY</Select.Option>
                   </Select>
-
                   {(selectedEmployeeId || selectedStatus) && (
                     <Button
                       onClick={() => {
@@ -1198,66 +978,23 @@ export const AttendancePage: React.FC = () => {
                         setSelectedStatus(undefined);
                       }}
                     >
-                      Clear Filters
+                      Clear
                     </Button>
                   )}
                 </Space>
               </Col>
-              <Col xs={24} sm={8} style={{ textAlign: 'right' }}>
-                <Button
-                  icon={<AuditOutlined />}
-                  onClick={() => {
-                    setSelectedRecordForCorrection(null);
-                    setCorrectionModalOpen(true);
-                  }}
-                >
-                  Request Correction
-                </Button>
+              <Col>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  Employees clock in/out from the Employee Portal; HR reviews and
+                  edits exceptions here.
+                </Text>
               </Col>
             </Row>
           </Card>
 
           <Table
             columns={attendanceColumns}
-            dataSource={attendances}
-            rowKey="id"
-            loading={loadingAttendances}
-            pagination={{ pageSize: 10, showSizeChanger: true }}
-            bordered
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="No attendance records found for the selected criteria"
-                />
-              ),
-            }}
-          />
-        </div>
-      ),
-    },
-    {
-      key: 'exceptions',
-      label: (
-        <span>
-          <Badge count={exceptionRecords.length} size="small" offset={[6, -2]}>
-            <ExclamationCircleOutlined /> Attendance Exceptions
-          </Badge>
-        </span>
-      ),
-      children: (
-        <div>
-          <Alert
-            message="Unresolved Attendance Exceptions"
-            description="Identifies employees with missing check-outs (open punches), excessive late arrivals, or unexcused absences requiring HR review or correction submission."
-            type="warning"
-            showIcon
-            style={{ marginBottom: 16 }}
-          />
-
-          <Table
-            columns={exceptionColumns}
-            dataSource={exceptionRecords}
+            dataSource={visibleAttendances}
             rowKey="id"
             loading={loadingAttendances}
             pagination={{ pageSize: 10 }}
@@ -1266,7 +1003,7 @@ export const AttendancePage: React.FC = () => {
               emptyText: (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="No attendance exceptions currently detected"
+                  description="No attendance records match the selected filters"
                 />
               ),
             }}
@@ -1275,168 +1012,132 @@ export const AttendancePage: React.FC = () => {
       ),
     },
     {
-      key: 'corrections',
+      key: 'requests',
       label: (
         <span>
-          <AuditOutlined /> Correction Requests
-        </span>
-      ),
-      children: (
-        <div>
-          <Alert
-            message="Attendance Correction Governance & Audit Model"
-            description="To maintain attendance integrity, administrative corrections must capture proposed timestamps, preserve the original punch values, require mandatory business justification, and log the acting HR officer in the system audit trail. Note: A dedicated multi-stage employee submission & approval schema model (AttendanceCorrection) is currently pending backend provisioning; adjustments are tracked directly via Attendance Audit Logs."
-            type="info"
-            showIcon
-            style={{ marginBottom: 16 }}
-          />
-
-          <div
-            style={{
-              marginBottom: 16,
-              display: 'flex',
-              justifyContent: 'flex-end',
-            }}
-          >
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => {
-                setSelectedRecordForCorrection(null);
-                setCorrectionModalOpen(true);
-              }}
-            >
-              Submit New Correction
-            </Button>
-          </div>
-
-          <Card title="Recent Administrative Attendance Adjustments" bordered>
-            <Table
-              columns={auditColumns}
-              dataSource={auditLogData?.logs || []}
-              rowKey="id"
-              loading={loadingAudit}
-              pagination={{ pageSize: 10 }}
-              bordered
-              locale={{
-                emptyText: (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description="No attendance adjustments recorded in audit log yet"
-                  />
-                ),
-              }}
+          <CalendarOutlined /> Leave & Overtime{' '}
+          {pendingLeavesCount + pendingOvertimeCount > 0 && (
+            <Badge
+              count={pendingLeavesCount + pendingOvertimeCount}
+              size="small"
             />
-          </Card>
-        </div>
-      ),
-    },
-    {
-      key: 'leaves',
-      label: (
-        <span>
-          <Badge count={pendingLeavesCount} size="small" offset={[6, -2]}>
-            <CalendarOutlined /> Leave Reference & Approvals
-          </Badge>
+          )}
         </span>
       ),
       children: (
-        <div>
-          <div
-            style={{
-              marginBottom: 16,
-              display: 'flex',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 8,
-            }}
-          >
-            <Space wrap>
-              <Text strong>Configured Leave Types:</Text>
-              {leaveTypes.map((lt) => (
-                <Tag color="cyan" key={lt.id}>
-                  {lt.name} ({lt.daysAllowed} days
-                  {lt.isPaid ? ' / Paid' : ' / Unpaid'})
-                </Tag>
-              ))}
-            </Space>
-            <Space wrap>
-              <Button
-                icon={<SettingOutlined />}
-                onClick={() => setManageLeaveTypesOpen(true)}
-              >
-                Manage Leave Types
-              </Button>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => setCreateLeaveOpen(true)}
-              >
-                Apply Leave Request
-              </Button>
-            </Space>
+        <Space direction="vertical" size={24} style={{ width: '100%' }}>
+          {/* Leave Requests Section */}
+          <div>
+            <Row
+              justify="space-between"
+              align="middle"
+              style={{ marginBottom: 12 }}
+            >
+              <Col>
+                <Title level={5} style={{ margin: 0 }}>
+                  Leave Requests & Approvals ({leaveRequests.length})
+                </Title>
+              </Col>
+              <Col>
+                <Space>
+                  <Button
+                    icon={<SettingOutlined />}
+                    onClick={() => setManageLeaveTypesOpen(true)}
+                  >
+                    Manage Leave Types
+                  </Button>
+                  <Button
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => setCreateLeaveOpen(true)}
+                  >
+                    Submit Leave Request
+                  </Button>
+                </Space>
+              </Col>
+            </Row>
+            <Table
+              columns={leaveColumns}
+              dataSource={leaveRequests}
+              rowKey="id"
+              loading={loadingLeaves}
+              pagination={{ pageSize: 8 }}
+              bordered
+            />
           </div>
 
-          <Table
-            columns={leaveColumns}
-            dataSource={leaveRequests}
-            rowKey="id"
-            loading={loadingLeaves}
-            pagination={{ pageSize: 10 }}
-            bordered
-            scroll={{ x: 1100 }}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="No leave requests logged"
-                />
-              ),
-            }}
-          />
-        </div>
+          {/* Overtime Requests Section */}
+          <div>
+            <Row
+              justify="space-between"
+              align="middle"
+              style={{ marginBottom: 12 }}
+            >
+              <Col>
+                <Title level={5} style={{ margin: 0 }}>
+                  Overtime Requests & Approvals ({overtimeRequests.length})
+                </Title>
+              </Col>
+              <Col>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => setCreateOvertimeOpen(true)}
+                >
+                  Submit Overtime Request
+                </Button>
+              </Col>
+            </Row>
+            <Table
+              columns={overtimeColumns}
+              dataSource={overtimeRequests}
+              rowKey="id"
+              loading={loadingOvertime}
+              pagination={{ pageSize: 8 }}
+              bordered
+            />
+          </div>
+        </Space>
       ),
     },
     {
       key: 'shifts',
       label: (
         <span>
-          <ScheduleOutlined /> Shifts & Rostering
+          <ScheduleOutlined /> Shifts & Holidays
         </span>
       ),
       children: (
-        <div>
-          <div
-            style={{
-              marginBottom: 16,
-              display: 'flex',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 8,
-            }}
-          >
-            <Text type="secondary">
-              Configure organizational shift schedules, working day masks, and
-              assign roster timings to staff.
-            </Text>
-            <Space>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => setCreateShiftOpen(true)}
-              >
-                Create Shift
-              </Button>
-              <Button
-                icon={<UserSwitchOutlined />}
-                onClick={() => setAssignShiftOpen(true)}
-              >
-                Assign Shift to Staff
-              </Button>
-            </Space>
-          </div>
-
-          <Card title="Shift Templates" style={{ marginBottom: 20 }} bordered>
+        <Space direction="vertical" size={24} style={{ width: '100%' }}>
+          <div>
+            <Row
+              justify="space-between"
+              align="middle"
+              style={{ marginBottom: 12 }}
+            >
+              <Col>
+                <Title level={5} style={{ margin: 0 }}>
+                  Shift Templates ({shifts.length})
+                </Title>
+              </Col>
+              <Col>
+                <Space>
+                  <Button
+                    icon={<UserSwitchOutlined />}
+                    onClick={() => setAssignShiftOpen(true)}
+                  >
+                    Assign Shift
+                  </Button>
+                  <Button
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => setCreateShiftOpen(true)}
+                  >
+                    Create Shift
+                  </Button>
+                </Space>
+              </Col>
+            </Row>
             <Table
               columns={shiftColumns}
               dataSource={shifts}
@@ -1445,142 +1146,145 @@ export const AttendancePage: React.FC = () => {
               pagination={false}
               bordered
             />
-          </Card>
+          </div>
 
-          <Card
-            title={`Staff Shift Assignments (${employeeShifts.length})`}
-            bordered
-          >
+          <div>
+            <Title level={5} style={{ marginBottom: 12 }}>
+              Staff Shift Assignments ({employeeShifts.length})
+            </Title>
             <Table
               columns={employeeShiftColumns}
               dataSource={employeeShifts}
               rowKey="id"
               loading={loadingEmpShifts}
-              pagination={{ pageSize: 10 }}
+              pagination={{ pageSize: 8 }}
               bordered
             />
-          </Card>
-        </div>
-      ),
-    },
-    {
-      key: 'overtime',
-      label: (
-        <span>
-          <Badge count={pendingOvertimeCount} size="small" offset={[6, -2]}>
-            <FieldTimeOutlined /> Overtime Review
-          </Badge>
-        </span>
-      ),
-      children: (
-        <div>
-          <div
-            style={{
-              marginBottom: 16,
-              display: 'flex',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 8,
-            }}
-          >
-            <Text type="secondary">
-              Review and approve employee overtime claims. Official overtime is
-              subject to verification against logged work hours.
-            </Text>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => setCreateOvertimeOpen(true)}
-            >
-              Submit Overtime Request
-            </Button>
           </div>
 
-          <Table
-            columns={overtimeColumns}
-            dataSource={overtimeRequests}
-            rowKey="id"
-            loading={loadingOvertime}
-            pagination={{ pageSize: 10 }}
-            bordered
-            scroll={{ x: 1000 }}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="No overtime requests logged"
-                />
-              ),
-            }}
-          />
-        </div>
+          <div>
+            <Row
+              justify="space-between"
+              align="middle"
+              style={{ marginBottom: 12 }}
+            >
+              <Col>
+                <Title level={5} style={{ margin: 0 }}>
+                  Company Holidays ({holidays.length})
+                </Title>
+              </Col>
+              <Col>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => setCreateHolidayOpen(true)}
+                >
+                  Add Holiday
+                </Button>
+              </Col>
+            </Row>
+            <Table
+              dataSource={holidays}
+              rowKey="id"
+              loading={loadingHolidays}
+              pagination={{ pageSize: 8 }}
+              bordered
+              locale={{
+                emptyText: (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="No company holidays configured yet"
+                  />
+                ),
+              }}
+              columns={[
+                {
+                  title: 'Holiday Name',
+                  dataIndex: 'name',
+                  key: 'name',
+                  render: (val: string) => <strong>{val}</strong>,
+                },
+                {
+                  title: `Date (${DOCUMENTED_TIMEZONE})`,
+                  dataIndex: 'date',
+                  key: 'date',
+                  render: (val: string) => formatDateOnly(val),
+                },
+                {
+                  title: 'Actions',
+                  key: 'actions',
+                  width: 120,
+                  render: (_, h: Holiday) => (
+                    <Popconfirm
+                      title="Delete Holiday"
+                      description="Remove this holiday from working-day calculations?"
+                      onConfirm={() => deleteHolidayMutation.mutate(h.id)}
+                    >
+                      <Button size="small" danger icon={<DeleteOutlined />}>
+                        Remove
+                      </Button>
+                    </Popconfirm>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        </Space>
       ),
     },
     {
       key: 'timesheets',
       label: (
         <span>
-          <FileTextOutlined /> Timesheets
+          <FileTextOutlined /> Timesheets & Reports
         </span>
       ),
       children: (
-        <div>
-          <div
-            style={{
-              marginBottom: 16,
-              display: 'flex',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 8,
-            }}
-          >
-            <Text type="secondary">
-              Official regular and overtime totals calculated strictly by
-              backend business logic.
-            </Text>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => setGenerateTimesheetOpen(true)}
+        <Space direction="vertical" size={24} style={{ width: '100%' }}>
+          {/* Timesheets Section */}
+          <div>
+            <Row
+              justify="space-between"
+              align="middle"
+              style={{ marginBottom: 12 }}
             >
-              Generate Timesheet
-            </Button>
+              <Col>
+                <Title level={5} style={{ margin: 0 }}>
+                  Official Timesheets ({timesheets.length})
+                </Title>
+              </Col>
+              <Col>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => setGenerateTimesheetOpen(true)}
+                >
+                  Generate Timesheet
+                </Button>
+              </Col>
+            </Row>
+            <Table
+              columns={timesheetColumns}
+              dataSource={timesheets}
+              rowKey="id"
+              loading={loadingTimesheets}
+              pagination={{ pageSize: 10 }}
+              bordered
+            />
           </div>
 
-          <Table
-            columns={timesheetColumns}
-            dataSource={timesheets}
-            rowKey="id"
-            loading={loadingTimesheets}
-            pagination={{ pageSize: 10 }}
-            bordered
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="No timesheets generated yet"
-                />
-              ),
-            }}
-          />
-        </div>
-      ),
-    },
-    {
-      key: 'reports',
-      label: (
-        <span>
-          <BarChartOutlined /> Attendance Reports
-        </span>
-      ),
-      children: (
-        <div>
-          <div style={{ marginBottom: 16 }}>
-            <Space wrap>
-              <Text strong>Filter by Department:</Text>
+          {/* Reports Summary */}
+          <Card
+            title={
+              <Space>
+                <BarChartOutlined />
+                <span>Attendance Summary Report</span>
+              </Space>
+            }
+            extra={
               <Select
                 allowClear
-                placeholder="All Departments"
+                placeholder="Filter by Department..."
                 style={{ width: 220 }}
                 value={selectedDepartmentId}
                 onChange={(val) => setSelectedDepartmentId(val)}
@@ -1591,136 +1295,70 @@ export const AttendancePage: React.FC = () => {
                   </Select.Option>
                 ))}
               </Select>
-            </Space>
-          </div>
-
-          <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
-            <Col xs={24} sm={8}>
-              <Card bordered>
-                <Statistic
-                  title="Total Approved Overtime"
-                  value={reportData?.totalOvertimeHours || 0}
-                  suffix="hours"
-                  valueStyle={{ color: '#fa8c16' }}
-                  prefix={<FieldTimeOutlined />}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={8}>
-              <Card bordered>
-                <Statistic
-                  title="Attendance Categories"
-                  value={Object.keys(reportData?.attendance || {}).length}
-                  prefix={<CheckOutlined style={{ color: '#52c41a' }} />}
-                />
-              </Card>
-            </Col>
-            <Col xs={24} sm={8}>
-              <Card bordered>
-                <Statistic
-                  title="Leave Request Categories"
-                  value={Object.keys(reportData?.leaves || {}).length}
-                  prefix={<CalendarOutlined style={{ color: '#1677ff' }} />}
-                />
-              </Card>
-            </Col>
-          </Row>
-
-          <Row gutter={[16, 16]}>
-            <Col xs={24} md={12}>
-              <Card
-                title="Attendance by Status"
-                bordered
-                loading={loadingReport}
-              >
-                {Object.keys(reportData?.attendance || {}).length === 0 ? (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description="No attendance records in reporting window"
+            }
+            loading={loadingReport}
+          >
+            {reportData && (
+              <Row gutter={[16, 16]}>
+                <Col xs={24} md={8}>
+                  <Statistic
+                    title="Total Approved Overtime"
+                    value={reportData.totalOvertimeHours || 0}
+                    suffix="hours"
+                    valueStyle={{ color: '#fa8c16', fontWeight: 600 }}
                   />
-                ) : (
+                </Col>
+                <Col xs={24} md={8}>
+                  <Text strong style={{ display: 'block', marginBottom: 8 }}>
+                    Attendance by Status
+                  </Text>
                   <Space wrap>
-                    {Object.entries(reportData?.attendance || {}).map(
-                      ([st, cnt]) => (
-                        <Tag
-                          key={st}
-                          color="blue"
-                          style={{ padding: '6px 12px', fontSize: 13 }}
-                        >
-                          {st}: <strong>{cnt as number}</strong>
+                    {Object.entries(reportData.attendance || {}).map(
+                      ([status, count]) => (
+                        <Tag key={status} color="blue">
+                          {status}: {String(count)}
                         </Tag>
                       ),
                     )}
                   </Space>
-                )}
-              </Card>
-            </Col>
-            <Col xs={24} md={12}>
-              <Card
-                title="Leave Requests by Status"
-                bordered
-                loading={loadingReport}
-              >
-                {Object.keys(reportData?.leaves || {}).length === 0 ? (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description="No leave requests in reporting window"
-                  />
-                ) : (
+                </Col>
+                <Col xs={24} md={8}>
+                  <Text strong style={{ display: 'block', marginBottom: 8 }}>
+                    Leaves by Status
+                  </Text>
                   <Space wrap>
-                    {Object.entries(reportData?.leaves || {}).map(
-                      ([st, cnt]) => (
-                        <Tag
-                          key={st}
-                          color="cyan"
-                          style={{ padding: '6px 12px', fontSize: 13 }}
-                        >
-                          {st}: <strong>{cnt as number}</strong>
+                    {Object.entries(reportData.leaves || {}).map(
+                      ([status, count]) => (
+                        <Tag key={status} color="purple">
+                          {status}: {String(count)}
                         </Tag>
                       ),
                     )}
                   </Space>
-                )}
-              </Card>
-            </Col>
-          </Row>
-        </div>
-      ),
-    },
-    {
-      key: 'audit',
-      label: (
-        <span>
-          <HistoryOutlined /> Audit History
-        </span>
-      ),
-      children: (
-        <div>
-          <Alert
-            message="System Audit Trail (Attendance Module)"
-            description="Cryptographically tracked history of check-in, check-out, leave approvals, overtime approvals, and shift modifications with actor identification."
-            type="info"
-            showIcon
-            style={{ marginBottom: 16 }}
-          />
+                </Col>
+              </Row>
+            )}
+          </Card>
 
-          <Table
-            columns={auditColumns}
-            dataSource={auditLogData?.logs || []}
-            rowKey="id"
-            loading={loadingAudit}
-            pagination={{ pageSize: 15 }}
-            bordered
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="No audit logs recorded for Attendance module yet"
-                />
-              ),
-            }}
-          />
-        </div>
+          {/* Audit Trail */}
+          <Card
+            title={
+              <Space>
+                <HistoryOutlined />
+                <span>System Audit Trail (Attendance Module)</span>
+              </Space>
+            }
+          >
+            <Table
+              columns={auditColumns}
+              dataSource={auditLogData?.logs || []}
+              rowKey="id"
+              loading={loadingAudit}
+              pagination={{ pageSize: 10 }}
+              bordered
+            />
+          </Card>
+        </Space>
       ),
     },
   ];
@@ -1745,8 +1383,8 @@ export const AttendancePage: React.FC = () => {
           </Title>
           <Space style={{ marginTop: 4 }}>
             <Text type="secondary">
-              Administrative attendance monitoring, exceptions, corrections,
-              leave reference & overtime audit
+              Unified HR desk for attendance monitoring, leave & overtime
+              approvals, shifts, holidays, and payroll timesheets
             </Text>
             <Tag color="geekblue" variant="filled">
               Documented Timezone: {DOCUMENTED_TIMEZONE}
@@ -1760,7 +1398,104 @@ export const AttendancePage: React.FC = () => {
         </Space>
       </div>
 
-      {/* Main Tabs Container */}
+      {/* Compact Always-Visible KPI Strip */}
+      <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
+        <Col xs={12} sm={8} lg={4}>
+          <Card
+            size="small"
+            hoverable
+            onClick={() => {
+              setActiveTab('records');
+              setRecordScope('ALL');
+            }}
+          >
+            <Statistic
+              title="Today's Punches"
+              value={todayPresentCount}
+              valueStyle={{ color: '#1890ff', fontWeight: 600 }}
+              prefix={<FieldTimeOutlined />}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={8} lg={4}>
+          <Card
+            size="small"
+            hoverable
+            onClick={() => {
+              setActiveTab('records');
+              setRecordScope('EXCEPTIONS');
+            }}
+          >
+            <Statistic
+              title="Late Arrivals"
+              value={lateArrivalsCount}
+              valueStyle={{
+                color: lateArrivalsCount > 0 ? '#fa8c16' : '#52c41a',
+                fontWeight: 600,
+              }}
+              prefix={<ExclamationCircleOutlined />}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={8} lg={4}>
+          <Card
+            size="small"
+            hoverable
+            onClick={() => {
+              setActiveTab('records');
+              setRecordScope('EXCEPTIONS');
+            }}
+          >
+            <Statistic
+              title="Missing Check-Out"
+              value={missingCheckOutCount}
+              valueStyle={{
+                color: missingCheckOutCount > 0 ? '#ff4d4f' : '#52c41a',
+                fontWeight: 600,
+              }}
+              prefix={<WarningOutlined />}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={8} lg={4}>
+          <Card size="small" hoverable onClick={() => setActiveTab('shifts')}>
+            <Statistic
+              title="Configured Shifts"
+              value={shifts.length}
+              valueStyle={{ color: '#722ed1', fontWeight: 600 }}
+              prefix={<ScheduleOutlined />}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={8} lg={4}>
+          <Card size="small" hoverable onClick={() => setActiveTab('requests')}>
+            <Statistic
+              title="Pending Leaves"
+              value={pendingLeavesCount}
+              valueStyle={{
+                color: pendingLeavesCount > 0 ? '#13c2c2' : '#888',
+                fontWeight: 600,
+              }}
+              prefix={<CalendarOutlined />}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={8} lg={4}>
+          <Card size="small" hoverable onClick={() => setActiveTab('requests')}>
+            <Statistic
+              title="Pending Overtime"
+              value={pendingOvertimeCount}
+              valueStyle={{
+                color: pendingOvertimeCount > 0 ? '#eb2f96' : '#888',
+                fontWeight: 600,
+              }}
+              prefix={<FieldTimeOutlined />}
+            />
+          </Card>
+        </Col>
+      </Row>
+
+      {/* Main 4-Tab Container */}
       <Card bordered>
         <Tabs
           activeKey={activeTab}
@@ -1840,6 +1575,40 @@ export const AttendancePage: React.FC = () => {
         }}
         employees={employees}
       />
+
+      <Modal
+        title="Add Company Holiday"
+        open={createHolidayOpen}
+        onCancel={() => {
+          setCreateHolidayOpen(false);
+          holidayForm.resetFields();
+        }}
+        onOk={() => holidayForm.submit()}
+        confirmLoading={createHolidayMutation.isPending}
+        okText="Add Holiday"
+        destroyOnHidden
+      >
+        <Form
+          form={holidayForm}
+          layout="vertical"
+          onFinish={(values) => createHolidayMutation.mutate(values)}
+        >
+          <Form.Item
+            name="name"
+            label="Holiday Name"
+            rules={[{ required: true, message: 'Holiday name is required' }]}
+          >
+            <Input placeholder="e.g. National Day" />
+          </Form.Item>
+          <Form.Item
+            name="date"
+            label="Date"
+            rules={[{ required: true, message: 'Date is required' }]}
+          >
+            <DatePicker style={{ width: '100%' }} />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <AttendanceDetailDrawer
         open={!!detailItem}

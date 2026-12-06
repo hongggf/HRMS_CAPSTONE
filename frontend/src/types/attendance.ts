@@ -127,13 +127,27 @@ export interface Timesheet {
 
 export interface CheckInInput {
   employeeId: number;
-  date: string;
-  time: string;
+  date?: string;
+  time?: string;
 }
 
 export interface CheckOutInput {
-  time: string;
+  time?: string;
   employeeId?: number;
+}
+
+export interface UpdateAttendanceInput {
+  checkIn?: string | null;
+  checkOut?: string | null;
+  status?: AttendanceStatus;
+  reason: string;
+}
+
+export interface Holiday {
+  id: number;
+  name: string;
+  date: string;
+  createdAt?: string;
 }
 
 export interface CreateShiftInput {
@@ -170,9 +184,15 @@ export interface CreateOvertimeRequestInput {
 }
 
 export interface GenerateTimesheetInput {
-  employeeId: number;
+  employeeId?: number;
+  employeeIds?: number[];
   startDate: string;
   endDate: string;
+}
+
+export interface BulkTimesheetResponse {
+  count: number;
+  timesheets: Timesheet[];
 }
 
 export interface AttendanceAuditLog {

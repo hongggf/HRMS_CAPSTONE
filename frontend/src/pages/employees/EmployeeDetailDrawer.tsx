@@ -26,11 +26,14 @@ import {
   FileDoneOutlined,
   LockOutlined,
   ThunderboltOutlined,
+  EyeOutlined,
+  DownloadOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { employeeApi } from '../../api/employee';
 import {
   Employee,
+  EmployeeDocument,
   EmployeeStatus,
   OnboardingStatus,
   DOCUMENT_TYPE_LABELS,
@@ -39,6 +42,10 @@ import { DocumentUploadModal } from './DocumentUploadModal';
 import { UpdatePositionModal } from './UpdatePositionModal';
 import { useAuthStore } from '../../store/useAuthStore';
 import { normalizeApiError } from '../../api/client';
+import {
+  DocumentPreviewModal,
+  useDocumentViewer,
+} from '../../components/common/DocumentPreviewModal';
 
 const { Text } = Typography;
 
@@ -64,6 +71,13 @@ export const EmployeeDetailDrawer: React.FC<EmployeeDetailDrawerProps> = ({
   const [uploadModalOpen, setUploadModalOpen] = useState<boolean>(false);
   const [updatePosModalOpen, setUpdatePosModalOpen] = useState<boolean>(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const {
+    loadingDocId,
+    previewDoc,
+    closePreview,
+    viewDocument,
+    downloadDocument,
+  } = useDocumentViewer(employeeId);
 
   // Fetch full employee details including documents, positionHistory, salaryHistory
   const {
@@ -550,6 +564,30 @@ export const EmployeeDetailDrawer: React.FC<EmployeeDetailDrawerProps> = ({
                               </Tag>
                             ),
                           },
+                          {
+                            title: 'Actions',
+                            key: 'actions',
+                            render: (_, doc: EmployeeDocument) => (
+                              <Space>
+                                <Button
+                                  size="small"
+                                  icon={<EyeOutlined />}
+                                  loading={loadingDocId === doc.id}
+                                  onClick={() => viewDocument(doc)}
+                                >
+                                  View
+                                </Button>
+                                <Button
+                                  size="small"
+                                  icon={<DownloadOutlined />}
+                                  loading={loadingDocId === doc.id}
+                                  onClick={() => downloadDocument(doc)}
+                                >
+                                  Download
+                                </Button>
+                              </Space>
+                            ),
+                          },
                         ]}
                       />
                     </Space>
@@ -662,6 +700,7 @@ export const EmployeeDetailDrawer: React.FC<EmployeeDetailDrawerProps> = ({
           }}
         />
       )}
+      <DocumentPreviewModal previewDoc={previewDoc} onClose={closePreview} />
     </>
   );
 };

@@ -478,36 +478,42 @@ export const EmployeeDashboardPage: React.FC = () => {
 
           <Col xs={24} sm={12} md={6}>
             <Card
+              hoverable
               size="small"
+              onClick={() => navigate('/employee/leave')}
               style={{
                 borderRadius: 8,
                 textAlign: 'center',
-                background: '#fafafa',
-                borderColor: '#e8e8e8',
+                borderColor: '#91caff',
+                background: '#e6f4ff',
+                cursor: 'pointer',
               }}
             >
               <CalendarOutlined style={{ fontSize: 28, color: '#1677ff', marginBottom: 8 }} />
-              <Title level={5} style={{ margin: '4px 0' }}>Leave Requests</Title>
+              <Title level={5} style={{ margin: '4px 0' }}>Leave & Overtime</Title>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                Annual, sick & maternity leave records
+                Submit requests & check balances
               </Text>
             </Card>
           </Col>
 
           <Col xs={24} sm={12} md={6}>
             <Card
+              hoverable
               size="small"
+              onClick={() => navigate('/employee/attendance')}
               style={{
                 borderRadius: 8,
                 textAlign: 'center',
-                background: '#fafafa',
-                borderColor: '#e8e8e8',
+                borderColor: '#ffd591',
+                background: '#fff7e6',
+                cursor: 'pointer',
               }}
             >
               <ClockCircleOutlined style={{ fontSize: 28, color: '#fa8c16', marginBottom: 8 }} />
-              <Title level={5} style={{ margin: '4px 0' }}>Attendance Logs</Title>
+              <Title level={5} style={{ margin: '4px 0' }}>My Attendance</Title>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                Punch history & timesheet verification
+                Clock in/out & view timesheets
               </Text>
             </Card>
           </Col>

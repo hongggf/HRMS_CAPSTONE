@@ -75,7 +75,7 @@ export const EmployeeLayout: React.FC = () => {
   const isMobile = screens.md === false;
 
   const { user, refreshToken, logout } = useAuthStore();
-  const { addTab, refreshKey } = useTabStore();
+  const { setHomeTab, addTab, refreshKey } = useTabStore();
   const { mode, toggleTheme } = useThemeStore();
   const { sidebarCollapsed, toggleSidebar, setSidebarCollapsed } =
     useAppConfigStore();
@@ -83,6 +83,19 @@ export const EmployeeLayout: React.FC = () => {
 
   // Maintain real-time WebSocket notifications
   useRealtimeSync();
+
+  // Ensure TagsView uses Employee Portal home tab instead of Admin /dashboard
+  useEffect(() => {
+    setHomeTab(
+      {
+        key: '/employee/dashboard',
+        label: 'Dashboard',
+        path: '/employee/dashboard',
+        closable: false,
+      },
+      '/employee/',
+    );
+  }, [setHomeTab]);
 
   // Synchronize active route with TagsView tabs
   useEffect(() => {
@@ -115,7 +128,16 @@ export const EmployeeLayout: React.FC = () => {
             </span>
           ),
         },
-        { title: 'Employee Portal' },
+        {
+        title: (
+          <span
+            style={{ cursor: 'pointer' }}
+            onClick={() => navigate('/employee/dashboard')}
+          >
+            Employee Portal
+          </span>
+        ),
+      },
       ];
     }
     return [
@@ -129,7 +151,16 @@ export const EmployeeLayout: React.FC = () => {
           </span>
         ),
       },
-      { title: 'Employee Portal' },
+      {
+        title: (
+          <span
+            style={{ cursor: 'pointer' }}
+            onClick={() => navigate('/employee/dashboard')}
+          >
+            Employee Portal
+          </span>
+        ),
+      },
       ...trail.map((item, idx) => ({
         title:
           idx === trail.length - 1 ? (
@@ -182,6 +213,11 @@ export const EmployeeLayout: React.FC = () => {
 
   const selectedKeys = [location.pathname];
 
+  const primaryRole =
+    Array.isArray(user?.roles) && user.roles.length > 0
+      ? user.roles[0]
+      : 'EMPLOYEE';
+
   const userMenuItems = [
     {
       key: 'user-info',
@@ -190,7 +226,7 @@ export const EmployeeLayout: React.FC = () => {
           <Text strong>{user?.email || 'Employee'}</Text>
           <div style={{ marginTop: 4 }}>
             <Tag color="cyan" style={{ fontSize: 11 }}>
-              EMPLOYEE
+              {primaryRole}
             </Tag>
           </div>
         </div>
@@ -200,9 +236,15 @@ export const EmployeeLayout: React.FC = () => {
     { type: 'divider' as const },
     {
       key: 'dashboard',
+      icon: <HomeOutlined />,
+      label: 'Employee Dashboard',
+      onClick: () => navigate('/employee/dashboard'),
+    },
+    {
+      key: 'profile',
       icon: <IdcardOutlined />,
       label: 'My Employee Profile',
-      onClick: () => navigate('/employee/dashboard'),
+      onClick: () => navigate('/employee/profile'),
     },
     { type: 'divider' as const },
     {
@@ -277,7 +319,7 @@ export const EmployeeLayout: React.FC = () => {
           collapsedWidth={80}
           style={{
             boxShadow: '2px 0 8px 0 rgba(29,35,41,.05)',
-            zIndex: 10,
+            zIndex: 21,
           }}
         >
           {sidebarContent}
@@ -308,7 +350,8 @@ export const EmployeeLayout: React.FC = () => {
             borderBottom: `1px solid ${token.colorBorderSecondary}`,
             position: 'sticky',
             top: 0,
-            zIndex: 9,
+            zIndex: 20,
+            lineHeight: 'normal',
           }}
         >
           {/* Left: Collapse Button + Breadcrumbs */}
@@ -348,7 +391,7 @@ export const EmployeeLayout: React.FC = () => {
             {/* Verified Role Tag */}
             {!isMobile && (
               <Tag color="cyan" style={{ fontSize: 12, margin: 0 }}>
-                EMPLOYEE
+                {primaryRole}
               </Tag>
             )}
 
@@ -388,12 +431,20 @@ export const EmployeeLayout: React.FC = () => {
             <NotificationCenter />
 
             {/* User Avatar & Dropdown */}
-            <Dropdown menu={{ items: userMenuItems }} placement="bottomRight">
-              <Space
+            <Dropdown
+              menu={{ items: userMenuItems }}
+              trigger={['click']}
+              placement="bottomRight"
+            >
+              <Button
+                type="text"
+                aria-label="User Profile Menu"
                 style={{
-                  cursor: 'pointer',
+                  height: 40,
                   padding: '4px 8px',
-                  borderRadius: 6,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
                 }}
               >
                 <Avatar
@@ -403,7 +454,7 @@ export const EmployeeLayout: React.FC = () => {
                 {!isMobile && (
                   <Text strong>{user?.email?.split('@')[0] || 'Employee'}</Text>
                 )}
-              </Space>
+              </Button>
             </Dropdown>
           </Space>
         </Header>

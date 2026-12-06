@@ -10,11 +10,14 @@ import {
   Timesheet,
   CheckInInput,
   CheckOutInput,
+  UpdateAttendanceInput,
+  Holiday,
   CreateShiftInput,
   AssignShiftInput,
   CreateLeaveRequestInput,
   CreateOvertimeRequestInput,
   GenerateTimesheetInput,
+  BulkTimesheetResponse,
   RequestStatus,
 } from '../types/attendance';
 
@@ -34,8 +37,41 @@ export const attendanceApi = {
     const url = id ? `/attendance/${id}/check-out` : '/attendance/check-out';
     const res = await apiClient.post<
       AttendanceRecord | { success: boolean; data: AttendanceRecord }
-    >(url, payload);
+    >(url, payload || {});
     return ((res.data as any)?.data ?? res.data) as AttendanceRecord;
+  },
+
+  updateAttendance: async (
+    id: number,
+    payload: UpdateAttendanceInput,
+  ): Promise<AttendanceRecord> => {
+    const res = await apiClient.put<
+      AttendanceRecord | { success: boolean; data: AttendanceRecord }
+    >(`/attendance/${id}`, payload);
+    return ((res.data as any)?.data ?? res.data) as AttendanceRecord;
+  },
+
+  // Holidays
+  getHolidays: async (): Promise<Holiday[]> => {
+    const res = await apiClient.get<
+      Holiday[] | { success: boolean; data: Holiday[] }
+    >('/holidays');
+    const data = (res.data as any)?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
+  },
+
+  createHoliday: async (payload: {
+    name: string;
+    date: string;
+  }): Promise<Holiday> => {
+    const res = await apiClient.post<
+      Holiday | { success: boolean; data: Holiday }
+    >('/holidays', payload);
+    return ((res.data as any)?.data ?? res.data) as Holiday;
+  },
+
+  deleteHoliday: async (id: number): Promise<void> => {
+    await apiClient.delete(`/holidays/${id}`);
   },
 
   getAttendances: async (filters?: {
@@ -240,6 +276,23 @@ export const attendanceApi = {
     return Array.isArray(data) ? data : [];
   },
 
+  getMyOvertimeRequests: async (): Promise<OvertimeRequest[]> => {
+    const res = await apiClient.get<
+      OvertimeRequest[] | { success: boolean; data: OvertimeRequest[] }
+    >('/employees/me/overtime');
+    const data = (res.data as any)?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
+  },
+
+  cancelMyOvertimeRequest: async (
+    id: number,
+  ): Promise<{ success: boolean; data: OvertimeRequest }> => {
+    const res = await apiClient.post<{ success: boolean; data: OvertimeRequest }>(
+      `/employees/me/overtime/${id}/cancel`,
+    );
+    return res.data;
+  },
+
   // Overtime Management
   getOvertimeRequests: async (filters?: {
     employeeId?: number;
@@ -289,11 +342,11 @@ export const attendanceApi = {
 
   generateTimesheet: async (
     payload: GenerateTimesheetInput,
-  ): Promise<Timesheet> => {
+  ): Promise<Timesheet | BulkTimesheetResponse> => {
     const res = await apiClient.post<
-      Timesheet | { success: boolean; data: Timesheet }
+      Timesheet | BulkTimesheetResponse | { success: boolean; data: Timesheet | BulkTimesheetResponse }
     >('/timesheets/generate', payload);
-    return ((res.data as any)?.data ?? res.data) as Timesheet;
+    return ((res.data as any)?.data ?? res.data) as Timesheet | BulkTimesheetResponse;
   },
 
   // Reports

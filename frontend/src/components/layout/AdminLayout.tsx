@@ -100,7 +100,7 @@ export const AdminLayout: React.FC = () => {
   const isMobile = screens.md === false;
 
   const { user, logout } = useAuthStore();
-  const { addTab, refreshKey } = useTabStore();
+  const { setHomeTab, addTab, refreshKey } = useTabStore();
   const { mode, toggleTheme } = useThemeStore();
   const { sidebarCollapsed, toggleSidebar, setSidebarCollapsed } =
     useAppConfigStore();
@@ -108,6 +108,16 @@ export const AdminLayout: React.FC = () => {
 
   // Maintain real-time WebSocket connection
   useRealtimeSync();
+
+  // Ensure TagsView uses Admin /dashboard home tab when switching from Employee Portal
+  useEffect(() => {
+    setHomeTab({
+      key: '/dashboard',
+      label: 'Dashboard',
+      path: '/dashboard',
+      closable: false,
+    });
+  }, [setHomeTab]);
 
   // Filter hierarchical navigation by active verified roles
   const filteredNavItems = useMemo(() => {
@@ -406,12 +416,20 @@ export const AdminLayout: React.FC = () => {
             <NotificationCenter />
 
             {/* User Avatar & Dropdown */}
-            <Dropdown menu={{ items: userMenuItems }} placement="bottomRight">
-              <Space
+            <Dropdown
+              menu={{ items: userMenuItems }}
+              trigger={['click']}
+              placement="bottomRight"
+            >
+              <Button
+                type="text"
+                aria-label="User Profile Menu"
                 style={{
-                  cursor: 'pointer',
+                  height: 40,
                   padding: '4px 8px',
-                  borderRadius: 6,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
                 }}
               >
                 <Avatar
@@ -421,7 +439,7 @@ export const AdminLayout: React.FC = () => {
                 {!isMobile && (
                   <Text strong>{user?.email?.split('@')[0] || 'User'}</Text>
                 )}
-              </Space>
+              </Button>
             </Dropdown>
           </Space>
         </Header>

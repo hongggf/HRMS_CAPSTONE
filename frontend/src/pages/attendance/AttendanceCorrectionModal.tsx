@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Modal, Form, Select, Input, Alert, message, Typography } from 'antd';
 import { AuditOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { Employee } from '../../types/employee';
-import { AttendanceRecord } from '../../types/attendance';
+import { AttendanceRecord, AttendanceStatus } from '../../types/attendance';
+import { attendanceApi } from '../../api/attendance';
 import {
   DOCUMENTED_TIMEZONE,
   formatDateOnly,
@@ -26,23 +27,55 @@ export const AttendanceCorrectionModal: React.FC<
   const [form] = Form.useForm();
   const { user } = useAuthStore();
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [backendError, setBackendError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setBackendError(null);
+      const dateStr = selectedRecord?.date
+        ? selectedRecord.date.split('T')[0]
+        : new Date().toISOString().split('T')[0];
+
+      form.setFieldsValue({
+        employeeId:
+          selectedRecord?.employeeId || (employees[0]?.id ?? undefined),
+        date: dateStr,
+        proposedCheckIn: selectedRecord?.checkIn || `${dateStr}T09:00:00.000Z`,
+        proposedCheckOut: selectedRecord?.checkOut || `${dateStr}T17:00:00.000Z`,
+        status: selectedRecord?.status,
+        reason: '',
+        actingHr: user?.email || 'HR Officer',
+      });
+    }
+  }, [open, selectedRecord, employees, user, form]);
 
   const handleSubmit = async () => {
     try {
-      await form.validateFields();
+      const values = await form.validateFields();
       setSubmitting(true);
+      setBackendError(null);
 
-      // Note: Backend currently lacks a dedicated AttendanceCorrection schema model.
-      // This modal documents the required governance flow: captures mandatory reason,
-      // acting HR user, original data preservation, and proposed timestamps.
-      message.info(
-        'Correction request documented. Awaiting backend AttendanceCorrection model provisioning.',
-      );
+      if (!selectedRecord) {
+        message.warning('Please select an attendance record to edit.');
+        return;
+      }
+
+      await attendanceApi.updateAttendance(selectedRecord.id, {
+        checkIn: values.proposedCheckIn ? values.proposedCheckIn.trim() : null,
+        checkOut: values.proposedCheckOut ? values.proposedCheckOut.trim() : null,
+        status: values.status as AttendanceStatus | undefined,
+        reason: values.reason.trim(),
+      });
+
+      message.success('Attendance record updated and logged in audit trail');
       onSuccess();
       onClose();
     } catch (err: any) {
       if (err.errorFields) return;
-      message.error(err.message || 'Validation failed');
+      const msg =
+        err.response?.data?.error || err.message || 'Failed to update attendance';
+      setBackendError(msg);
+      message.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -60,19 +93,31 @@ export const AttendanceCorrectionModal: React.FC<
       onOk={handleSubmit}
       onCancel={onClose}
       confirmLoading={submitting}
-      okText="Submit Correction Request"
+      okText="Save Correction"
       okButtonProps={{ disabled: submitting }}
       destroyOnHidden
       width={580}
     >
       <Alert
-        message="HR Administrative Correction Governance"
-        description="Exceptional corrections must capture proposed timestamps, preserve original attendance data, mandate a justification reason, and record the acting HR officer in the audit trail."
+        message="Direct HR Attendance Edit & Audit Trail"
+        description="Updates recalculate working hours, late minutes, and early departure automatically while recording original and updated values in the audit log."
         type="warning"
         showIcon
         icon={<InfoCircleOutlined />}
         style={{ marginBottom: 16 }}
       />
+
+      {backendError && (
+        <Alert
+          message="Correction Error"
+          description={backendError}
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          closable
+          onClose={() => setBackendError(null)}
+        />
+      )}
 
       {selectedRecord && (
         <div
@@ -109,18 +154,7 @@ export const AttendanceCorrectionModal: React.FC<
         </div>
       )}
 
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{
-          employeeId:
-            selectedRecord?.employeeId || (employees[0]?.id ?? undefined),
-          date: selectedRecord?.date
-            ? selectedRecord.date.split('T')[0]
-            : new Date().toISOString().split('T')[0],
-          actingHr: user?.email || 'HR Officer',
-        }}
-      >
+      <Form form={form} layout="vertical">
         <Form.Item
           name="employeeId"
           label="Target Employee"
@@ -177,6 +211,17 @@ export const AttendanceCorrectionModal: React.FC<
           <Input placeholder="YYYY-MM-DDTHH:mm:ss.sssZ" disabled={submitting} />
         </Form.Item>
 
+        <Form.Item name="status" label="Status Override (Optional)">
+          <Select allowClear placeholder="Auto-calculate from shift" disabled={submitting}>
+            <Select.Option value="PRESENT">PRESENT</Select.Option>
+            <Select.Option value="LATE">LATE</Select.Option>
+            <Select.Option value="EARLY_LEAVE">EARLY_LEAVE</Select.Option>
+            <Select.Option value="ABSENT">ABSENT</Select.Option>
+            <Select.Option value="LEAVE">LEAVE</Select.Option>
+            <Select.Option value="HOLIDAY">HOLIDAY</Select.Option>
+          </Select>
+        </Form.Item>
+
         <Form.Item
           name="reason"
           label="Mandatory Correction Reason & Justification"
@@ -186,15 +231,14 @@ export const AttendanceCorrectionModal: React.FC<
               message: 'A justification reason is strictly required',
             },
             {
-              min: 10,
-              message:
-                'Please provide a detailed reason (at least 10 characters)',
+              min: 3,
+              message: 'Please provide a brief reason (at least 3 characters)',
             },
           ]}
         >
           <Input.TextArea
             rows={3}
-            placeholder="e.g. Employee biometric scanner malfunction on entry gate. Confirmed by facility logs."
+            placeholder="e.g. Employee forgot to clock out; confirmed end time with team lead."
             disabled={submitting}
           />
         </Form.Item>
