@@ -1,10 +1,6 @@
 import React, { useState } from 'react';
 import { Card, Form, Input, Button, Alert, Typography, Space } from 'antd';
-import {
-  UserOutlined,
-  LockOutlined,
-  SafetyCertificateOutlined,
-} from '@ant-design/icons';
+import { UserOutlined, LockOutlined } from '@ant-design/icons';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { authApi } from '../../api/auth';
 import { normalizeApiError } from '../../api/client';
@@ -101,21 +97,16 @@ export const LoginPage: React.FC = () => {
       >
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
           <Space orientation="vertical" align="center" size="small">
-            <div
+            <img
+              src="/logo.png"
+              alt="HRMS Enterprise Portal Logo"
               style={{
-                width: 48,
-                height: 48,
-                borderRadius: '50%',
-                background: '#1677ff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#fff',
-                fontSize: 24,
+                width: 68,
+                height: 68,
+                objectFit: 'contain',
+                borderRadius: 16,
               }}
-            >
-              <SafetyCertificateOutlined />
-            </div>
+            />
             <Title level={3} style={{ margin: 0 }}>
               HRMS Portal
             </Title>

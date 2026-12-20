@@ -284,9 +284,20 @@ export const EmployeeLayout: React.FC = () => {
         }}
         onClick={() => navigate('/employee/dashboard')}
       >
-        <span style={{ color: '#1677ff', marginRight: 10, fontSize: 22 }}>
-          ⚡
-        </span>
+        <img
+          src="/logo.png"
+          alt="HRMS Logo"
+          style={{
+            width: 34,
+            height: 34,
+            objectFit: 'contain',
+            borderRadius: 8,
+            background: '#ffffff',
+            padding: 2,
+            marginRight: sidebarCollapsed && !isMobile ? 0 : 10,
+            flexShrink: 0,
+          }}
+        />
         {(!sidebarCollapsed || isMobile) && (
           <span style={{ letterSpacing: '0.5px' }}>HRMS ESS</span>
         )}

@@ -1,10 +1,6 @@
 import React, { useState } from 'react';
 import { Card, Form, Input, Button, Alert, Typography, Space, Divider } from 'antd';
-import {
-  UserOutlined,
-  LockOutlined,
-  IdcardOutlined,
-} from '@ant-design/icons';
+import { UserOutlined, LockOutlined } from '@ant-design/icons';
 import { useNavigate, Link } from 'react-router-dom';
 import { authApi } from '../../api/auth';
 import { normalizeApiError } from '../../api/client';
@@ -86,22 +82,16 @@ export const EmployeeLoginPage: React.FC = () => {
       >
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
           <Space direction="vertical" align="center" size="small">
-            <div
+            <img
+              src="/logo.png"
+              alt="HRMS Employee Portal Logo"
               style={{
-                width: 52,
-                height: 52,
-                borderRadius: '50%',
-                background: '#1677ff',
-                display: 'flex',
-                justifyContent: 'center',
-                alignItems: 'center',
-                color: '#fff',
-                fontSize: 24,
-                boxShadow: '0 4px 12px rgba(22, 119, 255, 0.4)',
+                width: 68,
+                height: 68,
+                objectFit: 'contain',
+                borderRadius: 16,
               }}
-            >
-              <IdcardOutlined />
-            </div>
+            />
             <Title level={3} style={{ margin: '8px 0 0 0', fontWeight: 600 }}>
               Employee Portal
             </Title>
