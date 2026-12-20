@@ -1,0 +1,46 @@
+services:
+  # Backend API (Node.js + Express + Prisma + WebSockets)
+  - type: web
+    name: hrms-capstone-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3000
+      - key: DATABASE_URL
+        sync: false # Paste your Neon / Supabase / Render Postgres connection string
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_EXPIRES_IN
+        value: 15m
+      - key: JWT_REFRESH_EXPIRES_IN
+        value: 7d
+      - key: CORS_ORIGIN
+        value: https://hrms-capstone.site,https://www.hrms-capstone.site
+
+  # Frontend SPA (React + Vite)
+  - type: web
+    name: hrms-capstone-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    autoDeploy: true
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: VITE_API_BASE_URL
+        value: https://api.hrms-capstone.site/api/v1
+      - key: VITE_APP_TITLE
+        value: HRMS Enterprise Portal
