@@ -133,7 +133,11 @@ export const provisionEmployeeAccount = async (employeeId: number, initiatorUser
   // Send invitation email
   await sendAccountInvitationEmail(employee.email, employee.firstName, token, expiresAt);
 
-  const appUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const appUrl = (
+    process.env.FRONTEND_URL ||
+    process.env.CORS_ORIGIN?.split(',')[0]?.trim() ||
+    'http://localhost:5173'
+  ).replace(/\/+$/, '');
   const invitationLink = `${appUrl}/employee/activate?token=${encodeURIComponent(token)}`;
 
   return {

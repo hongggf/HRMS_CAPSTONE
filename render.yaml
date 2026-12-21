@@ -24,6 +24,8 @@ services:
         value: 7d
       - key: CORS_ORIGIN
         value: https://hrms-capstone.site,https://www.hrms-capstone.site,https://front.hrms-capstone.site
+      - key: FRONTEND_URL
+        value: https://front.hrms-capstone.site
 
   # Frontend SPA (React + Vite)
   - type: web

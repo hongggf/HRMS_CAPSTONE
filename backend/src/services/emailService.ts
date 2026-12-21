@@ -27,7 +27,11 @@ export const sendAccountInvitationEmail = async (
   activationToken: string,
   expiresAt: Date
 ) => {
-  const appUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const appUrl = (
+    process.env.FRONTEND_URL ||
+    process.env.CORS_ORIGIN?.split(',')[0]?.trim() ||
+    'http://localhost:5173'
+  ).replace(/\/+$/, '');
   const activationUrl = `${appUrl}/employee/activate?token=${encodeURIComponent(activationToken)}`;
 
   const subject = 'Welcome to HRMS - Complete Your Employee Account Setup';
